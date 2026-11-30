@@ -5,8 +5,12 @@
 //! `docs/ARCHITECTURE.md` for the module plan; modules land with their
 //! vertical-slice tickets (SLICE-03 onwards).
 
+pub mod discovery;
 pub mod documents;
 pub mod fssync;
+pub mod project;
+pub mod solution;
+pub mod toolchain;
 
 /// Forge version, taken from the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
