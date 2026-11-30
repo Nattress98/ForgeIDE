@@ -1,0 +1,18 @@
+[workspace]
+resolver = "3"
+members = ["crates/forge-core"]
+# `crates/forge-app` (Tauri binary) is added in SLICE-02.
+
+[workspace.package]
+version = "0.0.1"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Nattress98/ForgeIDE"
+publish = false
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }

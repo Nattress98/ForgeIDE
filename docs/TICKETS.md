@@ -1,4 +1,4 @@
-# Forge IDE — Ticket Board
+﻿# Forge IDE — Ticket Board
 
 Local tracker. Status: `TODO` · `IN PROGRESS` · `BLOCKED` · `REVIEW` · `DONE`.
 Owner: `lead` (main session) or `agent:<name>` (delegated subagent).
@@ -8,29 +8,47 @@ Owner: `lead` (main session) or `agent:<name>` (delegated subagent).
 
 ---
 
-## Phase 0 — Technical Feasibility (current)
+## Phase 0 — Technical Feasibility
 
 | ID | Title | Owner | Status | Output |
 |----|-------|-------|--------|--------|
-| FORGE-001 | Editor component assessment (Monaco vs CodeMirror 6 vs Rust-native) + desktop shell (Tauri v2 vs alternatives) | agent:research-editor | IN PROGRESS | `docs/research/01-editor-and-shell.md` |
-| FORGE-002 | Roslyn language server licensing & acquisition (Microsoft.CodeAnalysis.LanguageServer, csharp-ls, OmniSharp) | agent:research-roslyn | IN PROGRESS | `docs/research/02-roslyn-lsp.md` |
-| FORGE-003 | Cross-platform MSBuild & legacy .NET Framework project compatibility matrix | agent:research-msbuild | IN PROGRESS | `docs/research/03-msbuild-legacy.md` |
-| FORGE-004 | DAP debugger assessment (netcoredbg, vsdbg restrictions, .NET Framework debugging options) | agent:research-debug | IN PROGRESS | `docs/research/04-debugging.md` |
-| FORGE-005 | Terminal embedding (PTY crate + terminal renderer) & Claude Code / Headroom hosting | agent:research-terminal | IN PROGRESS | `docs/research/05-terminal.md` |
-| FORGE-006 | Proposed architecture document | lead | TODO (after 001–005) | `docs/ARCHITECTURE.md` |
-| FORGE-007 | Dependency & licence inventory | lead | TODO (after 001–005) | `docs/LICENCE-INVENTORY.md` |
-| FORGE-008 | .NET compatibility support matrix (per OS × project type × capability) | lead | TODO (after 002–004) | in `docs/ARCHITECTURE.md` |
-| FORGE-009 | Vertical-slice plan | lead | TODO (after 006) | `docs/VERTICAL-SLICE.md` |
-| FORGE-010 | **Architecture approval by project owner** | owner | BLOCKED (on 006–009) | decision log in `docs/DECISIONS.md` |
+| FORGE-001 | Editor component + desktop shell assessment | agent:research-editor (Sonnet) | DONE | `docs/research/01-editor-and-shell.md` |
+| FORGE-002 | Roslyn language server licensing & acquisition | agent:research-roslyn (Sonnet) + lead verification | DONE | `docs/research/02-roslyn-lsp.md` |
+| FORGE-003 | Cross-platform MSBuild & legacy .NET Framework compatibility (Windows hands-on) | agent:research-msbuild (Sonnet) | DONE | `docs/research/03-msbuild-legacy.md`, `spikes/msbuild/` |
+| FORGE-004 | DAP debugger assessment | agent:research-debug (Sonnet) | DONE | `docs/research/04-debugging.md` |
+| FORGE-005 | Terminal embedding & Claude Code / Headroom hosting | agent:research-terminal (Sonnet) | DONE | `docs/research/05-terminal.md` |
+| FORGE-006 | Proposed architecture | lead | DONE (draft) | `docs/ARCHITECTURE.md` |
+| FORGE-007 | Dependency & licence inventory | lead | DONE (draft) | `docs/LICENCE-INVENTORY.md` |
+| FORGE-008 | .NET compatibility support matrix | lead | DONE (draft) | `docs/ARCHITECTURE.md` §4 |
+| FORGE-009 | Vertical-slice plan | lead | DONE (draft) | `docs/VERTICAL-SLICE.md` |
+| FORGE-010 | Architecture approval by project owner | owner | DONE (2026-11-30; D6, D8 revised) | `docs/DECISIONS.md` |
 
-### Acceptance criteria — Phase 0
-- Every external component has: licence (SPDX), source URL, redistribution permitted? (Y/N/conditions), how acquired (bundled / downloaded at runtime / user-installed).
-- Every licence claim cites a primary source (LICENSE file, NuGet licence metadata, EULA text).
-- Legacy .NET Framework support stated per OS explicitly as **Supported / Degraded / Unsupported**, never implied.
-- Hands-on checks run locally where possible (Windows 11, .NET SDK 10.0.x present; Rust not yet installed).
+### Follow-ups raised in Phase 0
+
+| ID | Title | Owner | Status |
+|----|-------|-------|--------|
+| FORGE-011 | Legal review list (`LICENCE-INVENTORY.md`, "Legal-review list") | owner / counsel | TODO |
+| FORGE-012 | Confirm `notify` crate licence, conpty/OpenConsole redistribution, nuget.exe terms | lead | TODO |
+| FORGE-013 | Run the FORGE-003 matrix on macOS + Linux (replace `?` cells) | lead | BLOCKED (needs machines / CI) |
+
+### Notes
+- This machine has **Visual Studio 18 Community** installed, so FORGE-003 simulated "SDK-only" via the `TargetFrameworkRootPath` environment variable. No system files were modified (verified by the lead).
 
 ---
 
-## Phase 1 — Vertical slice (pending FORGE-010 approval)
+## Phase 1 — Vertical slice
 
-Placeholder — tickets will be generated from `docs/VERTICAL-SLICE.md` once approved.
+Spec: `docs/VERTICAL-SLICE.md`. "Proposed owner" = intended delegation once started.
+
+| ID | Title | Proposed owner | Status | Spike |
+|----|-------|----------------|--------|-------|
+| SLICE-01 | Repo, Rust toolchain, CI matrix (Win/Linux/macOS), licence gate, SBOM | lead | IN PROGRESS: CI scaffold written; local Rust install waits on the VS C++ workload (not detected) | — |
+| SLICE-01b | SDK-only proof on Windows: GitHub's hosted Windows images include VS, so add a Windows-container job (`mcr.microsoft.com/dotnet/sdk` Server Core) for fixture build tests | lead | TODO (with SLICE-05/06) | S6 |
+| SLICE-02 | Tauri shell + SolidJS + dockview layout + Monaco + startup/memory harness | lead | TODO | S1 |
+| SLICE-03 | Document model (rope, disk/saved/buffer) + watcher + reconciliation + conflict UI | agent (Sonnet) | TODO | S5 |
+| SLICE-04 | `.sln`/`.slnx` parser + MSBuild evaluation + Solution Explorer | agent (Sonnet) | TODO | — |
+| SLICE-05 | Generic LSP client + Roslyn descriptor + acquisition/consent + Monaco providers; pin MSBuild to the SDK | lead | TODO | S2, S6 |
+| SLICE-06 | Build runner + diagnostics parsing + Problems panel | agent (Sonnet) | TODO | — |
+| SLICE-07 | DAP client + netcoredbg CI build (incl. osx-x64 attempt) + launch logic + debug UI | lead | TODO | S3 |
+| SLICE-08 | PTY + xterm.js + Claude profile + state detection | agent (Sonnet), lead review | TODO | S4 |
+| SLICE-09 | Cross-OS run, measurement report, matrix update → Phase 1 go/no-go | lead | TODO | all |

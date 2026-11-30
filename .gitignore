@@ -1,0 +1,25 @@
+# Rust
+/target/
+
+# Node / front end
+node_modules/
+/ui/dist/
+
+# .NET build output (spikes, test fixtures)
+bin/
+obj/
+packages/
+*.binlog
+*.user
+.vs/
+
+# Editors / OS
+.idea/
+.DS_Store
+Thumbs.db
+
+# Local Claude Code settings (may contain machine-specific permissions)
+.claude/settings.local.json
+
+# Spike build logs
+spikes/**/*.log

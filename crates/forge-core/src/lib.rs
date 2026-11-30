@@ -1,0 +1,19 @@
+//! Forge IDE core.
+//!
+//! UI-independent state and services: documents, workspace model, filesystem
+//! synchronisation, and LSP/DAP/PTY process management. See
+//! `docs/ARCHITECTURE.md` for the module plan; modules land with their
+//! vertical-slice tickets (SLICE-03 onwards).
+
+/// Forge version, taken from the workspace manifest.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn version_is_semver_like() {
+        assert_eq!(VERSION.split('.').count(), 3);
+    }
+}
