@@ -42,11 +42,11 @@ Spec: `docs/VERTICAL-SLICE.md`. "Proposed owner" = intended delegation once star
 
 | ID | Title | Proposed owner | Status | Spike |
 |----|-------|----------------|--------|-------|
-| SLICE-01 | Repo, Rust toolchain, CI matrix (Win/Linux/macOS), licence gate, SBOM | lead | IN PROGRESS: CI scaffold written; local Rust install waits on the VS C++ workload (not detected) | — |
+| SLICE-01 | Repo, Rust toolchain, CI matrix (Win/Linux/macOS), licence gate, SBOM | lead | DONE: CI green on all 4 OSes (run 46528583190); local Rust 1.100.1 + MSVC verified | — |
 | SLICE-01b | SDK-only proof on Windows: GitHub's hosted Windows images include VS, so add a Windows-container job (`mcr.microsoft.com/dotnet/sdk` Server Core) for fixture build tests | lead | TODO (with SLICE-05/06) | S6 |
-| SLICE-02 | Tauri shell + SolidJS + dockview layout + Monaco + startup/memory harness | lead | TODO | S1 |
-| SLICE-03 | Document model (rope, disk/saved/buffer) + watcher + reconciliation + conflict UI | agent (Sonnet) | TODO | S5 |
-| SLICE-04 | `.sln`/`.slnx` parser + MSBuild evaluation + Solution Explorer | agent (Sonnet) | TODO | — |
+| SLICE-02 | Tauri shell + SolidJS + dockview layout + Monaco + startup/memory harness | lead | IN PROGRESS: app runs; S1 measured on Windows (startup 1.6–2.0 s, typing p50 16.6 ms, Forge process 35 MB, WebView2 memory under investigation); CI perf job added for Linux/macOS | S1 |
+| SLICE-03 | Document model (rope, disk/saved/buffer) + watcher + reconciliation | agent (Sonnet) | REVIEW: merged with a lead fix (deletion no longer marks the buffer dirty); conflict UI comes with editor wiring | S5 |
+| SLICE-04 | `.sln`/`.slnx` parser + MSBuild evaluation + support tiers (core) | agent (Sonnet) | REVIEW: merged; Solution Explorer UI next (lead) | — |
 | SLICE-05 | Generic LSP client + Roslyn descriptor + acquisition/consent + Monaco providers; pin MSBuild to the SDK | lead | TODO | S2, S6 |
 | SLICE-06 | Build runner + diagnostics parsing + Problems panel | agent (Sonnet) | TODO | — |
 | SLICE-07 | DAP client + netcoredbg CI build (incl. osx-x64 attempt) + launch logic + debug UI | lead | TODO | S3 |

@@ -17,6 +17,16 @@ allow = [
     "Zlib",
     "Unicode-3.0", # unicode-ident and ICU data crates
 ]
+# Crate-scoped exceptions; never widen the global allow list for these.
+exceptions = [
+    # D14 (PROPOSED): MPL-2.0 (file-level copyleft) via Tauri/wry (Servo CSS crates) and dirs.
+    # Used unmodified; source available on crates.io.
+    { crate = "cssparser", allow = ["MPL-2.0"] },
+    { crate = "cssparser-macros", allow = ["MPL-2.0"] },
+    { crate = "selectors", allow = ["MPL-2.0"] },
+    { crate = "dtoa-short", allow = ["MPL-2.0"] },
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+]
 
 [bans]
 multiple-versions = "warn"

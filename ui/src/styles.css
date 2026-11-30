@@ -1,0 +1,26 @@
+:root {
+  color-scheme: dark;
+  font-family: system-ui, "Segoe UI", sans-serif;
+  font-size: 13px;
+}
+
+html,
+body,
+#root {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: #1e1e1e;
+  color: #ccc;
+}
+
+.panel-editor,
+.panel-solid {
+  height: 100%;
+  width: 100%;
+}
+
+.placeholder {
+  padding: 12px;
+  color: #888;
+}

@@ -18,8 +18,12 @@ packages/
 .DS_Store
 Thumbs.db
 
-# Local Claude Code settings (may contain machine-specific permissions)
+# Local Claude Code settings and agent worktrees
 .claude/settings.local.json
+.claude/worktrees/
+
+# Tauri generated schemas
+crates/forge-app/gen/
 
 # Spike build logs
 spikes/**/*.log

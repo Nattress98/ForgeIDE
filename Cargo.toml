@@ -1,7 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/forge-core"]
-# `crates/forge-app` (Tauri binary) is added in SLICE-02.
+members = ["crates/forge-core", "crates/forge-app"]
 
 [workspace.package]
 version = "0.0.1"

@@ -16,13 +16,22 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   RUSTFLAGS: -D warnings
+  # Tauri v2 Linux build dependencies (no tray icon support needed).
+  LINUX_DEPS: libwebkit2gtk-4.1-dev libxdo-dev libssl-dev librsvg2-dev build-essential
 
 jobs:
   lint:
-    name: fmt + clippy
+    name: fmt + clippy + typecheck
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci --prefix ui && npm run build --prefix ui
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
         with:
           components: rustfmt, clippy
@@ -37,11 +46,19 @@ jobs:
       matrix:
         # NOTE: GitHub's hosted Windows images include Visual Studio. The
         # SDK-only guarantee (D8 / spike S6) is proven separately in a
-        # Windows-container job added with SLICE-05/06.
+        # Windows-container job (SLICE-01b).
         os: [windows-2025, ubuntu-22.04, ubuntu-24.04, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci --prefix ui && npm run build --prefix ui
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
@@ -53,6 +70,49 @@ jobs:
           dotnet --list-sdks
       - run: cargo test --workspace --locked
 
+  perf:
+    # Spike S1: startup / typing / memory on each OS. Informational for now:
+    # results are uploaded, and a failure here does not fail the build.
+    name: perf S1 (${{ matrix.os }})
+    needs: test
+    continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, ubuntu-24.04, macos-15]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS xvfb
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - run: npm ci --prefix ui && npm run build --prefix ui
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: cargo build --release -p forge-app --locked
+      - name: Measure (3 runs)
+        shell: bash
+        run: |
+          mkdir -p perf
+          bin=target/release/forge
+          [ "$RUNNER_OS" = "Windows" ] && bin=target/release/forge.exe
+          for i in 1 2 3; do
+            if [ "$RUNNER_OS" = "Linux" ]; then
+              FORGE_MEASURE="perf/run$i.json" timeout 120 xvfb-run -a "$bin" || echo "run $i failed"
+            else
+              FORGE_MEASURE="perf/run$i.json" timeout 120 "$bin" || echo "run $i failed"
+            fi
+            cat "perf/run$i.json" 2>/dev/null || true
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: perf-${{ matrix.os }}
+          path: perf/
+
   licences:
     name: licence + advisory gate
     runs-on: ubuntu-24.04
@@ -61,6 +121,14 @@ jobs:
       - uses: EmbarkStudios/cargo-deny-action@bb119f768ea239e765aeaef5769558d4f21213aa # v2.1.5
         with:
           command: check licenses bans sources advisories
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - name: npm production dependency licences
+        run: |
+          npm ci --prefix ui --omit=dev
+          npx --yes license-checker-rseidelsohn@4 --start ui --production --excludePrivatePackages \
+            --onlyAllow "MIT;Apache-2.0;BSD-2-Clause;BSD-3-Clause;ISC;Apache-2.0 OR MIT;(MPL-2.0 OR Apache-2.0)"
 
   sbom:
     name: SBOM (CycloneDX)
@@ -70,7 +138,13 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - run: cargo install cargo-cyclonedx --locked
       - run: cargo cyclonedx --format json --all
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+      - run: npm ci --prefix ui && npm sbom --prefix ui --sbom-format cyclonedx --omit dev > ui-sbom.cdx.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom-cyclonedx
-          path: "**/*.cdx.json"
+          path: |
+            **/*.cdx.json
+            !ui/node_modules/**
