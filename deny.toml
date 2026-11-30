@@ -17,6 +17,13 @@ allow = [
     "Zlib",
     "Unicode-3.0", # unicode-ident and ICU data crates
 ]
+# Crate-scoped exceptions; never widen the global allow list for these (decision D13).
+# notify (file watching) is CC0-1.0.
+exceptions = [
+    { crate = "notify", allow = ["CC0-1.0"] },
+    # xxhash-rust (transitive via notify 9) is BSL-1.0 (Boost, permissive). Needs a DECISIONS.md entry.
+    { crate = "xxhash-rust", allow = ["BSL-1.0"] },
+]
 
 [bans]
 multiple-versions = "warn"
