@@ -1,0 +1,388 @@
+//! Open documents and external-change handling (brief §6).
+//!
+//! The Rust core owns every open buffer (ARCHITECTURE §3.1, D3); Monaco sends
+//! incremental edits and is told about disk changes:
+//! - clean buffer + disk changed  -> `doc-external` `reloaded` with line-diff
+//!   edits the editor applies itself (cursor/scroll preserved);
+//! - dirty buffer + disk changed  -> `conflict` (buffer never touched);
+//! - file deleted                 -> `deleted` (buffer kept).
+//!
+//! Change detection = OS watcher + a 2 s reconciliation pass (missed events).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use forge_core::documents::{
+    DiskChange, DiskState, DocError, Document, Position, Range, TextEdit, line_diff_edits,
+};
+use forge_core::fssync::{
+    FsEvent, ReconcileTask, Reconciler, WatcherConfig, WorkspaceWatcher, normalize_path,
+};
+use serde::{Deserialize, Serialize};
+use tauri::{AppHandle, Emitter, State};
+
+const RECONCILE_INTERVAL: Duration = Duration::from_secs(2);
+
+/// Tauri-managed document state.
+#[derive(Default)]
+pub struct DocState {
+    inner: Arc<Mutex<Inner>>,
+    watch: Mutex<Option<Watch>>,
+}
+
+#[derive(Default)]
+struct Inner {
+    next_id: u32,
+    docs: HashMap<u32, Document>,
+    by_path: HashMap<PathBuf, u32>,
+    reconciler: Arc<Mutex<Reconciler>>,
+}
+
+struct Watch {
+    _watcher: WorkspaceWatcher,
+    reconcile: Option<ReconcileTask>,
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        if let Some(t) = self.reconcile.take() {
+            t.stop();
+        }
+    }
+}
+
+// ------------------------------------------------------------------ DTOs
+
+/// 0-based line / UTF-16 character edit, as sent by the UI.
+#[derive(Deserialize, Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct EditDto {
+    start_line: u32,
+    start_character: u32,
+    end_line: u32,
+    end_character: u32,
+    text: String,
+}
+
+impl From<&EditDto> for TextEdit {
+    fn from(e: &EditDto) -> Self {
+        TextEdit {
+            range: Range {
+                start: Position::new(e.start_line, e.start_character),
+                end: Position::new(e.end_line, e.end_character),
+            },
+            text: e.text.clone(),
+        }
+    }
+}
+
+impl From<&TextEdit> for EditDto {
+    fn from(e: &TextEdit) -> Self {
+        EditDto {
+            start_line: e.range.start.line,
+            start_character: e.range.start.character,
+            end_line: e.range.end.line,
+            end_character: e.range.end.character,
+            text: e.text.clone(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DocDto {
+    id: u32,
+    path: String,
+    text: String,
+    version: i32,
+    language_id: String,
+    dirty: bool,
+    deleted: bool,
+}
+
+/// Payload of the `doc-external` event.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct ExternalChange {
+    id: u32,
+    /// `reloaded` | `conflict` | `deleted` | `restored`.
+    kind: &'static str,
+    version: i32,
+    /// For `reloaded`: edits in the editor's current coordinates.
+    edits: Vec<EditDto>,
+}
+
+/// Payload of the `fs-changed` event (Solution Explorer refresh).
+#[derive(Serialize, Clone)]
+struct FsChanged {
+    /// Paths whose parent directory listing may have changed.
+    paths: Vec<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveResult {
+    saved: bool,
+    /// The file changed on disk since we last saw it: resolve first.
+    conflict: bool,
+    version: i32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ReloadResult {
+    version: i32,
+    edits: Vec<EditDto>,
+}
+
+// --------------------------------------------------------------- helpers
+
+/// Monaco language id for a path (syntax highlighting only; no C# assumptions
+/// elsewhere in the document model).
+fn language_for(path: &Path) -> &'static str {
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    match ext.as_str() {
+        "cs" | "csx" | "cake" => "csharp",
+        "csproj" | "vbproj" | "fsproj" | "props" | "targets" | "slnx" | "xml" | "config"
+        | "xaml" | "resx" | "nuspec" | "projitems" | "shproj" => "xml",
+        _ => "plaintext",
+    }
+}
+
+fn err(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn with_doc<T>(
+    state: &DocState,
+    id: u32,
+    f: impl FnOnce(&mut Document) -> Result<T, String>,
+) -> Result<T, String> {
+    let mut inner = state.inner.lock().map_err(err)?;
+    let doc = inner
+        .docs
+        .get_mut(&id)
+        .ok_or_else(|| format!("no open document {id}"))?;
+    f(doc)
+}
+
+// -------------------------------------------------------------- commands
+
+#[tauri::command]
+pub fn doc_open(state: State<'_, DocState>, path: String) -> Result<DocDto, String> {
+    let path = normalize_path(Path::new(&path));
+    let mut inner = state.inner.lock().map_err(err)?;
+    let id = match inner.by_path.get(&path) {
+        Some(id) => *id,
+        None => {
+            let doc = Document::open(&path, language_for(&path)).map_err(err)?;
+            inner.next_id += 1;
+            let id = inner.next_id;
+            inner.docs.insert(id, doc);
+            inner.by_path.insert(path.clone(), id);
+            inner.reconciler.lock().map_err(err)?.track(&path);
+            id
+        }
+    };
+    let d = &inner.docs[&id];
+    Ok(DocDto {
+        id,
+        path: d.path().display().to_string(),
+        text: d.text(),
+        version: d.version(),
+        language_id: d.language_id().to_string(),
+        dirty: d.is_dirty(),
+        deleted: matches!(d.disk(), DiskState::Deleted),
+    })
+}
+
+/// Apply an editor change batch. `expected_len` is the editor's UTF-16
+/// length after the change; a mismatch means the buffers drifted and the UI
+/// must resync with `doc_set_text`.
+#[tauri::command]
+pub fn doc_edit(
+    state: State<'_, DocState>,
+    id: u32,
+    edits: Vec<EditDto>,
+    expected_len: usize,
+) -> Result<i32, String> {
+    with_doc(&state, id, |d| {
+        let edits: Vec<TextEdit> = edits.iter().map(Into::into).collect();
+        d.apply_edits(&edits).map_err(err)?;
+        if d.len_utf16() != expected_len {
+            return Err(format!(
+                "desync: core {} vs editor {expected_len}",
+                d.len_utf16()
+            ));
+        }
+        Ok(d.version())
+    })
+}
+
+/// Replace the whole buffer (drift recovery).
+#[tauri::command]
+pub fn doc_set_text(state: State<'_, DocState>, id: u32, text: String) -> Result<i32, String> {
+    with_doc(&state, id, |d| {
+        let end = d.char_to_position(usize::MAX);
+        let edit = TextEdit {
+            range: Range {
+                start: Position::default(),
+                end,
+            },
+            text,
+        };
+        d.apply_edits(&[edit]).map_err(err)?;
+        Ok(d.version())
+    })
+}
+
+#[tauri::command]
+pub fn doc_save(state: State<'_, DocState>, id: u32) -> Result<SaveResult, String> {
+    with_doc(&state, id, |d| match d.save() {
+        Ok(()) => Ok(SaveResult {
+            saved: true,
+            conflict: false,
+            version: d.version(),
+        }),
+        Err(DocError::DiskChanged(_)) => Ok(SaveResult {
+            saved: false,
+            conflict: true,
+            version: d.version(),
+        }),
+        Err(e) => Err(err(e)),
+    })
+}
+
+#[tauri::command]
+pub fn doc_close(state: State<'_, DocState>, id: u32) -> Result<(), String> {
+    let mut inner = state.inner.lock().map_err(err)?;
+    if let Some(d) = inner.docs.remove(&id) {
+        let p = d.path().to_path_buf();
+        inner.by_path.remove(&p);
+        inner.reconciler.lock().map_err(err)?.untrack(&p);
+    }
+    Ok(())
+}
+
+/// Disk content for the conflict diff view (`\n` line breaks).
+#[tauri::command]
+pub fn doc_disk_text(state: State<'_, DocState>, id: u32) -> Result<String, String> {
+    let path = with_doc(&state, id, |d| Ok(d.path().to_path_buf()))?;
+    let bytes = std::fs::read(&path).map_err(err)?;
+    Ok(String::from_utf8_lossy(&bytes)
+        .replace("\r\n", "\n")
+        .trim_start_matches('\u{feff}')
+        .to_string())
+}
+
+/// Conflict resolution: discard the buffer and load disk.
+#[tauri::command]
+pub fn doc_accept_disk(state: State<'_, DocState>, id: u32) -> Result<ReloadResult, String> {
+    with_doc(&state, id, |d| {
+        let old = d.text();
+        d.accept_disk().map_err(err)?;
+        let edits = line_diff_edits(&old, &d.text())
+            .iter()
+            .map(Into::into)
+            .collect();
+        Ok(ReloadResult {
+            version: d.version(),
+            edits,
+        })
+    })
+}
+
+/// Conflict resolution: keep the buffer (a later save overwrites disk).
+#[tauri::command]
+pub fn doc_keep_local(state: State<'_, DocState>, id: u32) -> Result<(), String> {
+    with_doc(&state, id, |d| d.keep_local().map_err(err))
+}
+
+// ---------------------------------------------------------------- watcher
+
+/// (Re)start watching `root`. Replaces any previous workspace watch.
+pub fn watch_root(app: &AppHandle, state: &DocState, root: &Path) -> Result<(), String> {
+    let (watcher, rx) = WorkspaceWatcher::start(root, WatcherConfig::default()).map_err(err)?;
+    let (tx, merged) = channel();
+    // Forward watcher events; ends when the watcher is dropped.
+    let fwd = tx.clone();
+    std::thread::spawn(move || {
+        for ev in rx {
+            if fwd.send(ev).is_err() {
+                break;
+            }
+        }
+    });
+    let reconciler = state.inner.lock().map_err(err)?.reconciler.clone();
+    let reconcile = ReconcileTask::spawn(reconciler, RECONCILE_INTERVAL, tx);
+    let inner = state.inner.clone();
+    let app = app.clone();
+    std::thread::spawn(move || event_loop(app, inner, merged));
+    // Dropping the previous Watch stops its watcher and reconciler, which
+    // closes its channel and ends its event loop.
+    *state.watch.lock().map_err(err)? = Some(Watch {
+        _watcher: watcher,
+        reconcile: Some(reconcile),
+    });
+    Ok(())
+}
+
+fn event_loop(app: AppHandle, inner: Arc<Mutex<Inner>>, rx: Receiver<FsEvent>) {
+    loop {
+        let ev = match rx.recv_timeout(Duration::from_secs(1)) {
+            Ok(ev) => ev,
+            Err(RecvTimeoutError::Timeout) => continue,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        let paths: Vec<PathBuf> = match ev {
+            FsEvent::Created(p) | FsEvent::Modified(p) | FsEvent::Removed(p) => vec![p],
+            FsEvent::Renamed { from, to } => vec![from, to],
+        };
+        for p in &paths {
+            if let Some(change) = check_open_doc(&inner, p) {
+                let _ = app.emit("doc-external", change);
+            }
+        }
+        let _ = app.emit(
+            "fs-changed",
+            FsChanged {
+                paths: paths.iter().map(|p| p.display().to_string()).collect(),
+            },
+        );
+    }
+}
+
+fn check_open_doc(inner: &Arc<Mutex<Inner>>, path: &Path) -> Option<ExternalChange> {
+    let mut inner = inner.lock().ok()?;
+    let id = *inner.by_path.get(&normalize_path(path))?;
+    let d = inner.docs.get_mut(&id)?;
+    let was_deleted = matches!(d.disk(), DiskState::Deleted);
+    let old = d.text();
+    let change = d.on_disk_changed().ok()?;
+    let (kind, edits) = match change {
+        DiskChange::Unchanged if was_deleted => ("restored", vec![]),
+        DiskChange::Unchanged => return None,
+        DiskChange::Reloaded { .. } => (
+            "reloaded",
+            line_diff_edits(&old, &d.text())
+                .iter()
+                .map(Into::into)
+                .collect(),
+        ),
+        DiskChange::Conflict { .. } => ("conflict", vec![]),
+        DiskChange::Deleted if was_deleted => return None,
+        DiskChange::Deleted => ("deleted", vec![]),
+    };
+    Some(ExternalChange {
+        id,
+        kind,
+        version: d.version(),
+        edits,
+    })
+}

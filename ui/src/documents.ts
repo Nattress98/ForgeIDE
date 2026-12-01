@@ -1,0 +1,339 @@
+// Document panels: Monaco views over buffers owned by the Rust core.
+//
+// - User edits are forwarded in order (one queue per document) as LSP-style
+//   deltas; a length check detects drift and resyncs the core buffer.
+// - External changes arrive as `doc-external` events. Clean buffers apply the
+//   core's line-diff edits (cursor/scroll preserved); dirty buffers show a
+//   conflict banner and are never modified without the user choosing.
+import { listen } from "@tauri-apps/api/event";
+import { ask } from "@tauri-apps/plugin-dialog";
+import type { DockviewApi, IContentRenderer, ITabRenderer, DockviewPanelApi } from "dockview-core";
+import { monaco } from "./monaco";
+import { ipc, type EditDto, type ExternalChange } from "./ipc";
+
+interface OpenDoc {
+  id: number;
+  path: string;
+  name: string;
+  model: monaco.editor.ITextModel;
+  dirty: boolean;
+  deleted: boolean;
+  conflict: boolean;
+  queue: Promise<unknown>;
+  suppress: boolean;
+  /** Re-render hooks of the panel (title + banner). */
+  refresh: Set<() => void>;
+}
+
+const docs = new Map<number, OpenDoc>();
+const byPath = new Map<string, number>();
+let dock: DockviewApi;
+
+const panelId = (id: number) => `doc:${id}`;
+const baseName = (p: string) => p.split(/[\\/]/).pop() ?? p;
+
+function toMonaco(e: EditDto): monaco.editor.IIdentifiedSingleEditOperation {
+  return {
+    range: new monaco.Range(e.startLine + 1, e.startCharacter + 1, e.endLine + 1, e.endCharacter + 1),
+    text: e.text,
+  };
+}
+
+function applyExternal(doc: OpenDoc, edits: EditDto[]) {
+  doc.suppress = true;
+  try {
+    doc.model.applyEdits(edits.map(toMonaco));
+  } finally {
+    doc.suppress = false;
+  }
+}
+
+function update(doc: OpenDoc) {
+  doc.refresh.forEach((f) => f());
+}
+
+function enqueue<T>(doc: OpenDoc, op: () => Promise<T>): Promise<T> {
+  const next = doc.queue.then(op, op);
+  doc.queue = next.catch(() => undefined);
+  return next;
+}
+
+function onUserEdit(doc: OpenDoc, e: monaco.editor.IModelContentChangedEvent) {
+  if (doc.suppress) return;
+  doc.dirty = true;
+  update(doc);
+  // Monaco orders changes end-to-start, matching the core's batch semantics.
+  const edits: EditDto[] = e.changes.map((c) => ({
+    startLine: c.range.startLineNumber - 1,
+    startCharacter: c.range.startColumn - 1,
+    endLine: c.range.endLineNumber - 1,
+    endCharacter: c.range.endColumn - 1,
+    text: c.text,
+  }));
+  const len = doc.model.getValueLength();
+  enqueue(doc, () => ipc.docEdit(doc.id, edits, len)).catch((err) => {
+    console.warn(`doc ${doc.id} resync after: ${err}`);
+    return enqueue(doc, () => ipc.docSetText(doc.id, doc.model.getValue()));
+  });
+}
+
+export async function saveDocument(doc: OpenDoc): Promise<void> {
+  const r = await enqueue(doc, () => ipc.docSave(doc.id));
+  if (r.saved) {
+    doc.dirty = false;
+    doc.deleted = false;
+    doc.conflict = false;
+  } else if (r.conflict) {
+    doc.conflict = true;
+  }
+  update(doc);
+}
+
+async function reloadFromDisk(doc: OpenDoc) {
+  const r = await enqueue(doc, () => ipc.docAcceptDisk(doc.id));
+  applyExternal(doc, r.edits);
+  doc.dirty = false;
+  doc.conflict = false;
+  update(doc);
+}
+
+async function keepLocal(doc: OpenDoc) {
+  await enqueue(doc, () => ipc.docKeepLocal(doc.id));
+  doc.conflict = false;
+  update(doc);
+}
+
+async function compare(doc: OpenDoc) {
+  const disk = await ipc.docDiskText(doc.id);
+  const id = `diff:${doc.id}`;
+  dock.getPanel(id)?.api.close();
+  dock.addPanel({
+    id,
+    component: "diff",
+    title: `${doc.name} (disk ↔ yours)`,
+    params: { docId: doc.id, disk },
+  });
+}
+
+function onExternal(change: ExternalChange) {
+  const doc = docs.get(change.id);
+  if (!doc) return;
+  switch (change.kind) {
+    case "reloaded":
+      applyExternal(doc, change.edits);
+      doc.dirty = false;
+      doc.deleted = false;
+      break;
+    case "conflict":
+      doc.conflict = true;
+      break;
+    case "deleted":
+      doc.deleted = true;
+      break;
+    case "restored":
+      doc.deleted = false;
+      break;
+  }
+  update(doc);
+}
+
+// ---------------------------------------------------------------- panels
+
+function documentPanel(): IContentRenderer {
+  const element = document.createElement("div");
+  element.className = "doc-panel";
+  const banner = document.createElement("div");
+  banner.className = "banner";
+  const host = document.createElement("div");
+  host.className = "doc-editor";
+  element.append(banner, host);
+  let editor: monaco.editor.IStandaloneCodeEditor | undefined;
+  let doc: OpenDoc | undefined;
+  let render = () => {};
+
+  return {
+    element,
+    init(params) {
+      doc = docs.get((params.params as { docId: number }).docId);
+      if (!doc) return;
+      const d = doc;
+      editor = monaco.editor.create(host, {
+        model: d.model,
+        theme: "vs-dark",
+        automaticLayout: true,
+        fontSize: 13,
+        minimap: { enabled: false },
+      });
+      editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void saveDocument(d));
+      render = () => {
+        params.api.setTitle(d.name + (d.deleted ? " (deleted)" : "") + (d.dirty ? " ●" : ""));
+        banner.replaceChildren();
+        banner.hidden = !(d.conflict || d.deleted);
+        if (d.conflict) {
+          banner.append(
+            text("This file changed on disk and you have unsaved changes."),
+            button("Compare", () => compare(d)),
+            button("Reload from disk", () => reloadFromDisk(d)),
+            button("Keep my changes", () => keepLocal(d)),
+          );
+        } else if (d.deleted) {
+          banner.append(text("This file was deleted on disk. Save to recreate it."));
+        }
+      };
+      d.refresh.add(render);
+      render();
+    },
+    dispose() {
+      doc?.refresh.delete(render);
+      editor?.dispose();
+    },
+  };
+}
+
+function diffPanel(): IContentRenderer {
+  const element = document.createElement("div");
+  element.className = "doc-editor";
+  let diff: monaco.editor.IStandaloneDiffEditor | undefined;
+  let original: monaco.editor.ITextModel | undefined;
+  return {
+    element,
+    init(params) {
+      const { docId, disk } = params.params as { docId: number; disk: string };
+      const doc = docs.get(docId);
+      if (!doc) return;
+      original = monaco.editor.createModel(disk, doc.model.getLanguageId());
+      diff = monaco.editor.createDiffEditor(element, { theme: "vs-dark", automaticLayout: true, readOnly: false });
+      // The right side is the live document model: edits there are real edits.
+      diff.setModel({ original, modified: doc.model });
+    },
+    dispose() {
+      diff?.dispose();
+      original?.dispose();
+    },
+  };
+}
+
+/** Tab with a close button that asks before discarding unsaved changes. */
+function documentTab(): ITabRenderer {
+  const element = document.createElement("div");
+  element.className = "doc-tab";
+  const label = document.createElement("span");
+  const close = document.createElement("span");
+  close.className = "doc-tab-close";
+  close.textContent = "×";
+  element.append(label, close);
+  return {
+    element,
+    init(params) {
+      const api: DockviewPanelApi = params.api;
+      const docId = (params.params as { docId: number }).docId;
+      label.textContent = api.title ?? "";
+      api.onDidTitleChange((e) => (label.textContent = e.title));
+      close.onclick = async (ev) => {
+        ev.stopPropagation();
+        const doc = docs.get(docId);
+        if (doc?.dirty) {
+          const discard = await ask(`${doc.name} has unsaved changes. Close and discard them?`, {
+            title: "Forge",
+            kind: "warning",
+          });
+          if (!discard) return;
+        }
+        api.close();
+      };
+    },
+  };
+}
+
+function text(s: string) {
+  const span = document.createElement("span");
+  span.textContent = s;
+  return span;
+}
+function button(label: string, onClick: () => unknown) {
+  const b = document.createElement("button");
+  b.textContent = label;
+  b.onclick = () => void onClick();
+  return b;
+}
+
+// ---------------------------------------------------------------- public
+
+export const documentComponents = { document: documentPanel, diff: diffPanel };
+export const documentTabs = { document: documentTab };
+
+export function initDocuments(api: DockviewApi) {
+  dock = api;
+  void listen<ExternalChange>("doc-external", (e) => onExternal(e.payload));
+  api.onDidRemovePanel((panel) => {
+    const m = /^doc:(\d+)$/.exec(panel.id);
+    if (!m) return;
+    const doc = docs.get(Number(m[1]));
+    if (!doc) return;
+    docs.delete(doc.id);
+    byPath.delete(doc.path);
+    void ipc.docClose(doc.id);
+    doc.model.dispose();
+  });
+}
+
+/** Hooks for the end-to-end smoke test (ui/tests/smoke.mjs). Same powers as the page. */
+export const documentsTestApi = {
+  find(path: string) {
+    const id = byPath.get(path);
+    return id === undefined ? undefined : docs.get(id);
+  },
+  state(path: string) {
+    const d = this.find(path);
+    return d && { text: d.model.getValue(), dirty: d.dirty, conflict: d.conflict, deleted: d.deleted };
+  },
+  /** Simulates typing: goes through the normal user-edit path. */
+  type(path: string, text: string) {
+    const d = this.find(path)!;
+    const end = d.model.getFullModelRange().getEndPosition();
+    d.model.pushEditOperations([], [{ range: monaco.Range.fromPositions(end), text }], () => null);
+  },
+  save: (path: string) => saveDocument(documentsTestApi.find(path)!),
+  keepLocal: (path: string) => keepLocal(documentsTestApi.find(path)!),
+  reload: (path: string) => reloadFromDisk(documentsTestApi.find(path)!),
+};
+
+export async function openDocument(path: string): Promise<void> {
+  const existing = byPath.get(path);
+  if (existing !== undefined && dock.getPanel(panelId(existing))) {
+    dock.getPanel(panelId(existing))!.api.setActive();
+    return;
+  }
+  const d = await ipc.docOpen(path);
+  let doc = docs.get(d.id);
+  if (!doc) {
+    const model = monaco.editor.createModel(d.text, d.languageId);
+    model.setEOL(monaco.editor.EndOfLineSequence.LF);
+    doc = {
+      id: d.id,
+      path: d.path,
+      name: baseName(d.path),
+      model,
+      dirty: d.dirty,
+      deleted: d.deleted,
+      conflict: false,
+      queue: Promise.resolve(),
+      suppress: false,
+      refresh: new Set(),
+    };
+    const created = doc;
+    model.onDidChangeContent((e) => onUserEdit(created, e));
+    docs.set(d.id, doc);
+    byPath.set(path, d.id);
+    byPath.set(d.path, d.id);
+  }
+  const anchor = dock.panels.find((p) => p.id.startsWith("doc:") || p.id === "welcome");
+  dock.addPanel({
+    id: panelId(doc.id),
+    component: "document",
+    tabComponent: "document",
+    title: doc.name,
+    params: { docId: doc.id },
+    position: anchor ? { referencePanel: anchor.id, direction: "within" } : undefined,
+  });
+}

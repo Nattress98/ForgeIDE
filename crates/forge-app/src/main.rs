@@ -1,7 +1,9 @@
 // Release builds on Windows must not open a console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod docs;
 mod perf;
+mod workspace;
 
 use std::time::Instant;
 
@@ -17,15 +19,28 @@ fn main() {
     let perf = perf::PerfState::new(started, std::env::var_os("FORGE_MEASURE").map(Into::into));
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_dialog::init())
         .manage(perf)
+        .manage(docs::DocState::default())
         .setup(|app| {
             perf::start_watchdog(app.handle());
+            workspace::prewarm_toolchain();
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             ui_log,
             perf::perf_config,
-            perf::perf_report
+            perf::perf_report,
+            workspace::open_workspace,
+            workspace::list_dir,
+            docs::doc_open,
+            docs::doc_edit,
+            docs::doc_set_text,
+            docs::doc_save,
+            docs::doc_close,
+            docs::doc_disk_text,
+            docs::doc_accept_disk,
+            docs::doc_keep_local,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Forge");

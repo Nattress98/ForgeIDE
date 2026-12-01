@@ -194,6 +194,11 @@ impl Document {
     pub fn text(&self) -> String {
         self.text.to_string()
     }
+    /// Buffer length in UTF-16 code units (what Monaco's `getValueLength()`
+    /// reports). Cheap; used to detect UI/core buffer drift.
+    pub fn len_utf16(&self) -> usize {
+        self.text.len_utf16_cu()
+    }
     /// LSP-style version, incremented on every edit batch or reload.
     pub fn version(&self) -> i32 {
         self.version
@@ -380,6 +385,43 @@ impl Document {
         self.version += 1;
         map
     }
+}
+
+/// Line-level edits that turn `old` into `new`, with ranges in `old`
+/// coordinates (non-overlapping, ascending). Applying them in one batch to an
+/// editor holding `old` (e.g. Monaco `model.applyEdits`) yields `new` and
+/// lets the editor keep cursors, selections and scroll position, unlike
+/// replacing the whole text. Both texts use `\n` line breaks.
+pub fn line_diff_edits(old: &str, new: &str) -> Vec<TextEdit> {
+    let o: Vec<&str> = old.split_inclusive('\n').collect();
+    let n: Vec<&str> = new.split_inclusive('\n').collect();
+    // Position of the start of old line `i`; past the end means end-of-text.
+    let newline_count = old.matches('\n').count();
+    let last_line_len = o
+        .last()
+        .filter(|l| !l.ends_with('\n'))
+        .map_or(0, |l| l.encode_utf16().count() as u32);
+    let at = |i: usize| {
+        if i <= newline_count {
+            Position::new(i as u32, 0)
+        } else {
+            Position::new(newline_count as u32, last_line_len)
+        }
+    };
+    capture_diff_slices(similar::Algorithm::Myers, &o, &n)
+        .into_iter()
+        .filter(|op| !matches!(op, DiffOp::Equal { .. }))
+        .map(|op| {
+            let (or, nr) = (op.old_range(), op.new_range());
+            TextEdit {
+                range: Range {
+                    start: at(or.start),
+                    end: at(or.end),
+                },
+                text: n[nr].concat(),
+            }
+        })
+        .collect()
 }
 
 /// Maps positions in the pre-reload text to the post-reload text using a line diff.
@@ -596,6 +638,32 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<(), DocError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn line_diff_edits_reproduce_new_text() {
+        let cases = [
+            ("a\nb\nc\n", "a\nB\nc\n"),
+            ("a\nb\nc\n", "a\nb\nc\nd\n"), // append after trailing newline
+            ("a\nb\nc", "a\nb\nc\nd"),     // old has no trailing newline
+            ("a\nb\nc", "x\n"),            // replace everything
+            ("a\nb\n", ""),                // delete everything
+            ("", "new\nfile\n"),           // empty old
+            ("1\n2\n3\n4\n5\n", "0\n1\n3\n4\n6\n"), // several hunks
+            ("héllo 😀\nworld\n", "héllo 😀\nthere\nworld\n"),
+            ("same\n", "same\n"),
+        ];
+        for (old, new) in cases {
+            let dir = tempfile::tempdir().unwrap();
+            let mut d = open(dir.path(), old.as_bytes());
+            let edits = line_diff_edits(old, new);
+            if old == new {
+                assert!(edits.is_empty());
+            }
+            d.apply_edits(&edits).unwrap();
+            assert_eq!(d.text(), new, "old={old:?} edits={edits:?}");
+            assert_eq!(d.len_utf16(), new.encode_utf16().count());
+        }
+    }
 
     fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
         let p = dir.join(name);

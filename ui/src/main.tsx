@@ -1,38 +1,68 @@
 import { createDockview, themeDark, type DockviewApi, type IContentRenderer } from "dockview-core";
+import { open } from "@tauri-apps/plugin-dialog";
+import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { monaco } from "./monaco";
 import { mark, maybeRunMeasurement, reportReady } from "./perf";
+import { documentComponents, documentTabs, documentsTestApi, initDocuments, openDocument } from "./documents";
+import { Explorer } from "./explorer";
+import { ipc, type Workspace } from "./ipc";
 import "./styles.css";
 
 // Records whether the embedded bundle or a dev server is being measured.
 mark(`ui-modules-loaded (${location.origin})`);
 
-const LAYOUT_KEY = "forge.layout.v1";
+const LAYOUT_KEY = "forge.layout.v2";
 
-const SAMPLE = `using System;
-
-namespace Forge.Sample;
-
-/// <summary>Placeholder document until workspace loading lands (SLICE-04).</summary>
-public static class Program
-{
-    public static void Main(string[] args)
-    {
-        Console.WriteLine("Hello from Forge");
-    }
-}
+const WELCOME = `// Welcome to Forge.
+//
+// Open a folder or a .sln / .slnx with the toolbar above.
+// Files open in tabs; Ctrl+S saves. Changes made on disk (e.g. by Claude Code,
+// git or another editor) reload automatically when you have no unsaved edits,
+// and show a conflict prompt when you do.
 `;
 
-function editorPanel(): IContentRenderer {
+const [workspace, setWorkspace] = createSignal<Workspace>();
+const [status, setStatus] = createSignal("");
+
+async function openWorkspace(directory: boolean) {
+  const picked = await open(
+    directory
+      ? { directory: true, title: "Open folder" }
+      : { title: "Open solution", filters: [{ name: "Solutions", extensions: ["sln", "slnx"] }] },
+  );
+  if (typeof picked !== "string") return;
+  setStatus(`Loading ${picked}…`);
+  try {
+    setWorkspace(await ipc.openWorkspace(picked));
+    setStatus("");
+  } catch (e) {
+    setWorkspace(undefined);
+    setStatus(`Could not open ${picked}: ${e}`);
+  }
+}
+
+function Toolbar() {
+  return (
+    <div class="toolbar">
+      <span class="brand">Forge</span>
+      <button onClick={() => void openWorkspace(true)}>Open Folder…</button>
+      <button onClick={() => void openWorkspace(false)}>Open Solution…</button>
+      <span class="status">{status()}</span>
+    </div>
+  );
+}
+
+function welcomePanel(): IContentRenderer {
   const element = document.createElement("div");
-  element.className = "panel-editor";
+  element.className = "doc-editor";
   return {
     element,
     init() {
       // Defer until dockview has attached and sized the element.
       queueMicrotask(async () => {
         const editor = monaco.editor.create(element, {
-          value: SAMPLE,
+          value: WELCOME,
           language: "csharp",
           theme: "vs-dark",
           automaticLayout: true,
@@ -58,47 +88,66 @@ function solidPanel(view: () => unknown): IContentRenderer {
   };
 }
 
-const Placeholder = (props: { text: string }) => <div class="placeholder">{props.text}</div>;
-
 function defaultLayout(api: DockviewApi) {
-  api.addPanel({ id: "editor", component: "editor", title: "Program.cs" });
+  api.addPanel({ id: "welcome", component: "welcome", title: "Welcome" });
   api.addPanel({
     id: "explorer",
     component: "explorer",
     title: "Solution Explorer",
-    position: { referencePanel: "editor", direction: "left" },
-    initialWidth: 260,
+    position: { referencePanel: "welcome", direction: "left" },
+    initialWidth: 280,
   });
   api.addPanel({
     id: "output",
     component: "output",
     title: "Output",
-    position: { referencePanel: "editor", direction: "below" },
+    position: { referencePanel: "welcome", direction: "below" },
     initialHeight: 180,
   });
 }
 
-const root = document.getElementById("root")!;
-const api = createDockview(root, {
+render(() => <Toolbar />, document.getElementById("toolbar")!);
+
+const api = createDockview(document.getElementById("dock")!, {
   theme: themeDark,
   createComponent: (options) => {
+    const doc = documentComponents[options.name as keyof typeof documentComponents];
+    if (doc) return doc();
     switch (options.name) {
-      case "editor":
-        return editorPanel();
+      case "welcome":
+        return welcomePanel();
       case "explorer":
-        return solidPanel(() => <Placeholder text="No solution open (SLICE-04)" />);
+        return solidPanel(() => <Explorer workspace={workspace} status={status} />);
       default:
-        return solidPanel(() => <Placeholder text="Build output appears here (SLICE-06)" />);
+        return solidPanel(() => <div class="placeholder">Build output appears here (SLICE-06 UI)</div>);
     }
   },
+  createTabComponent: (options) => documentTabs[options.name as keyof typeof documentTabs]?.(),
 });
+initDocuments(api);
 
 const saved = localStorage.getItem(LAYOUT_KEY);
 try {
   if (saved) api.fromJSON(JSON.parse(saved));
   else defaultLayout(api);
+  // Document buffers don't survive a restart; drop their restored panels.
+  for (const p of [...api.panels]) if (/^(doc|diff):/.test(p.id)) p.api.close();
+  if (!api.getPanel("welcome")) defaultLayout(api);
 } catch {
   api.clear();
   defaultLayout(api);
 }
 api.onDidLayoutChange(() => localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON())));
+
+// End-to-end test hooks (ui/tests/smoke.mjs drives these over CDP).
+Object.assign(window, {
+  __forgeTest: {
+    openWorkspace: async (path: string) => {
+      const ws = await ipc.openWorkspace(path);
+      setWorkspace(ws);
+      return ws;
+    },
+    openDocument,
+    docs: documentsTestApi,
+  },
+});

@@ -3,5 +3,5 @@
   "identifier": "default",
   "description": "Main window: core APIs only. Forge commands are registered in the app's invoke handler.",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": ["core:default", "dialog:allow-open"]
 }

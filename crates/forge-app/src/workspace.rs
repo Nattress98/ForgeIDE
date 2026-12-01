@@ -1,0 +1,275 @@
+//! Workspace commands: open a solution or folder, Solution Explorer data.
+//!
+//! Read-only with respect to user files. Projects are listed from the
+//! solution (or discovered in a folder); their contents are listed lazily
+//! from disk (`list_dir`), which matches SDK-style implicit globbing.
+
+use std::path::{Path, PathBuf};
+
+use forge_core::discovery::{CandidateKind, discover};
+use forge_core::project::{Os, Tier, read_project_static, support_tier};
+use forge_core::solution::{Solution, SolutionNode};
+use forge_core::toolchain::{self, DotnetStatus, Toolchain};
+use serde::Serialize;
+use tauri::{AppHandle, State};
+
+use crate::docs::{self, DocState};
+
+static TOOLCHAIN: std::sync::OnceLock<Toolchain> = std::sync::OnceLock::new();
+
+/// Detected toolchain, cached for the app's lifetime (detection spawns
+/// `dotnet` and `vswhere`, which takes seconds on a cold machine).
+pub fn toolchain() -> &'static Toolchain {
+    TOOLCHAIN.get_or_init(toolchain::detect)
+}
+
+/// Start toolchain detection in the background at app start.
+pub fn prewarm_toolchain() {
+    std::thread::spawn(|| {
+        toolchain();
+    });
+}
+
+/// Directory names never shown in the Solution Explorer.
+pub const HIDDEN_DIRS: &[&str] = &[".git", "bin", "obj", "node_modules", "target", ".vs"];
+
+/// A node of the Solution Explorer tree.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct TreeNode {
+    /// `solution` | `folder` (solution folder) | `project`.
+    kind: &'static str,
+    name: String,
+    /// Project file path for projects; solution path for the root.
+    path: Option<String>,
+    /// For projects: the directory whose files are listed lazily.
+    dir: Option<String>,
+    children: Vec<TreeNode>,
+    /// For projects: what works on this OS (ARCHITECTURE §4).
+    support: Option<Support>,
+    /// Project file listed in the solution but missing on disk.
+    missing: bool,
+}
+
+#[derive(Serialize, Clone)]
+pub struct Support {
+    load: TierDto,
+    build: TierDto,
+    run: TierDto,
+    debug: TierDto,
+}
+
+#[derive(Serialize, Clone)]
+pub struct TierDto {
+    /// `supported` | `degraded` | `unsupported`.
+    level: &'static str,
+    reason: Option<String>,
+}
+
+impl From<&Tier> for TierDto {
+    fn from(t: &Tier) -> Self {
+        match t {
+            Tier::Supported => TierDto {
+                level: "supported",
+                reason: None,
+            },
+            Tier::Degraded(r) => TierDto {
+                level: "degraded",
+                reason: Some(r.clone()),
+            },
+            Tier::Unsupported(r) => TierDto {
+                level: "unsupported",
+                reason: Some(r.clone()),
+            },
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkspaceDto {
+    /// Workspace root directory (watched for changes).
+    root: String,
+    /// Solution file, if one was opened or found.
+    solution: Option<String>,
+    tree: TreeNode,
+    /// Human-readable toolchain summary, e.g. ".NET SDK 10.0.404".
+    toolchain: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DirEntry {
+    name: String,
+    path: String,
+    is_dir: bool,
+}
+
+fn project_node(name: String, path: &Path, tc: &Toolchain) -> TreeNode {
+    let missing = !path.is_file();
+    let support = if missing {
+        None
+    } else {
+        read_project_static(path).ok().map(|info| {
+            let a = support_tier(&info, Os::current(), tc);
+            Support {
+                load: (&a.load).into(),
+                build: (&a.build).into(),
+                run: (&a.run).into(),
+                debug: (&a.debug).into(),
+            }
+        })
+    };
+    TreeNode {
+        kind: "project",
+        name,
+        path: Some(path.display().to_string()),
+        dir: path.parent().map(|d| d.display().to_string()),
+        children: vec![],
+        support,
+        missing,
+    }
+}
+
+fn solution_nodes(nodes: &[SolutionNode], tc: &Toolchain) -> Vec<TreeNode> {
+    nodes
+        .iter()
+        .map(|n| match n {
+            SolutionNode::Folder { name, children } => TreeNode {
+                kind: "folder",
+                name: name.clone(),
+                path: None,
+                dir: None,
+                children: solution_nodes(children, tc),
+                support: None,
+                missing: false,
+            },
+            SolutionNode::Project(p) => project_node(p.name.clone(), &p.path, tc),
+        })
+        .collect()
+}
+
+fn file_stem(p: &Path) -> String {
+    p.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+fn load(path: &Path, tc: &Toolchain) -> Result<(PathBuf, Option<PathBuf>, TreeNode), String> {
+    let is_solution = |p: &Path| {
+        p.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("sln") || e.eq_ignore_ascii_case("slnx"))
+    };
+    // A folder: use its first solution if there is one, else list projects.
+    let solution_path = if path.is_dir() {
+        let found = discover(path);
+        match found.iter().find(|c| c.kind == CandidateKind::Solution) {
+            Some(c) => Some(c.path.clone()),
+            None => {
+                let projects = found
+                    .iter()
+                    .filter(|c| c.kind == CandidateKind::Project)
+                    .map(|c| project_node(file_stem(&c.path), &c.path, tc))
+                    .collect();
+                let tree = TreeNode {
+                    kind: "solution",
+                    name: path
+                        .file_name()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default(),
+                    path: None,
+                    dir: Some(path.display().to_string()),
+                    children: projects,
+                    support: None,
+                    missing: false,
+                };
+                return Ok((path.to_path_buf(), None, tree));
+            }
+        }
+    } else if is_solution(path) {
+        Some(path.to_path_buf())
+    } else {
+        return Err(format!(
+            "{} is not a folder or .sln/.slnx file",
+            path.display()
+        ));
+    };
+    let sln_path = solution_path.expect("set above");
+    let sln = Solution::load(&sln_path).map_err(|e| e.to_string())?;
+    let root = sln_path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    let tree = TreeNode {
+        kind: "solution",
+        name: file_stem(&sln_path),
+        path: Some(sln_path.display().to_string()),
+        dir: Some(root.display().to_string()),
+        children: solution_nodes(&sln.root, tc),
+        support: None,
+        missing: false,
+    };
+    Ok((root, Some(sln_path), tree))
+}
+
+fn describe(tc: &Toolchain) -> String {
+    let sdk = match &tc.dotnet {
+        DotnetStatus::Installed { sdks, .. } => match sdks.last() {
+            Some(s) => format!(".NET SDK {}", s.version),
+            None => ".NET runtime only (no SDK)".into(),
+        },
+        DotnetStatus::NotInstalled => ".NET SDK not found".into(),
+    };
+    match &tc.vs_msbuild {
+        Some(_) => format!("{sdk} · VS MSBuild available (fallback)"),
+        None => sdk,
+    }
+}
+
+/// Open a solution file or a folder. Starts watching the workspace root.
+#[tauri::command]
+pub async fn open_workspace(
+    app: AppHandle,
+    state: State<'_, DocState>,
+    path: String,
+) -> Result<WorkspaceDto, String> {
+    let p = PathBuf::from(&path);
+    let (root, solution, tree, tc) = tauri::async_runtime::spawn_blocking(move || {
+        let tc = toolchain();
+        load(&p, tc).map(|(r, s, t)| (r, s, t, tc))
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    docs::watch_root(&app, &state, &root)?;
+    Ok(WorkspaceDto {
+        root: root.display().to_string(),
+        solution: solution.map(|s| s.display().to_string()),
+        tree,
+        toolchain: describe(tc),
+    })
+}
+
+/// List a directory for the explorer (hidden build/VCS folders removed;
+/// directories first, then files, case-insensitive).
+#[tauri::command]
+pub fn list_dir(path: String) -> Result<Vec<DirEntry>, String> {
+    let rd = std::fs::read_dir(&path).map_err(|e| format!("{path}: {e}"))?;
+    let mut out: Vec<DirEntry> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let is_dir = e.file_type().ok()?.is_dir();
+            if is_dir && HIDDEN_DIRS.iter().any(|h| h.eq_ignore_ascii_case(&name)) {
+                return None;
+            }
+            Some(DirEntry {
+                path: e.path().display().to_string(),
+                name,
+                is_dir,
+            })
+        })
+        .collect();
+    out.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Ok(out)
+}
