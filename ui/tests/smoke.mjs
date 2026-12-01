@@ -138,6 +138,33 @@ try {
     assert(lf(fs.readFileSync(file, "utf8")).replace(/^﻿/, "") === s.text, "disk != buffer after save");
   });
 
+  const project = path.join(work, "modern.csproj");
+  const build = () => evaluate(`window.__forgeTest.build.build(${JSON.stringify(project)})`);
+
+  await step("build succeeds with no errors", async () => {
+    const r = await build();
+    const errors = r.diagnostics.filter((d) => d.severity === "Error");
+    assert(r.success && errors.length === 0, `build result: ${JSON.stringify(r).slice(0, 500)}`);
+  });
+
+  await step("run streams program output and exits 0", async () => {
+    const r = await evaluate(`window.__forgeTest.build.run(${JSON.stringify(project)})`);
+    const lines = await evaluate("window.__forgeTest.build.lines()");
+    assert(lines.some((l) => l.includes("Hello, World!")), `output: ${JSON.stringify(lines.slice(-10))}`);
+    assert(r.exitCode === 0, `exit code ${r.exitCode}`);
+  });
+
+  await step("compile error -> Problems entry on the right file + editor marker", async () => {
+    await evaluate(`window.__forgeTest.docs.type(${JSON.stringify(file)}, "int broken = \\"oops\\";\\n")`);
+    await evaluate(`window.__forgeTest.docs.save(${JSON.stringify(file)})`);
+    const r = await build();
+    const err = r.diagnostics.find((d) => d.severity === "Error" && d.code === "CS0029");
+    assert(!r.success && err, `expected CS0029: ${JSON.stringify(r.diagnostics).slice(0, 500)}`);
+    assert(err.file && path.basename(err.file) === "Program.cs" && err.range?.[0] > 0, `location: ${JSON.stringify(err)}`);
+    const markers = await evaluate(`window.__forgeTest.docs.markers(${JSON.stringify(file)})`);
+    assert(markers > 0, "no editor marker for the error");
+  });
+
   await step("external delete keeps the buffer and flags deleted", async () => {
     const before = (await state()).text;
     fs.unlinkSync(file);

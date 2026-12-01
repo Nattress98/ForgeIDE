@@ -23,6 +23,8 @@ interface OpenDoc {
   suppress: boolean;
   /** Re-render hooks of the panel (title + banner). */
   refresh: Set<() => void>;
+  /** Editors currently showing this document. */
+  editors: Set<monaco.editor.IStandaloneCodeEditor>;
 }
 
 const docs = new Map<number, OpenDoc>();
@@ -181,10 +183,12 @@ function documentPanel(): IContentRenderer {
         }
       };
       d.refresh.add(render);
+      d.editors.add(editor);
       render();
     },
     dispose() {
       doc?.refresh.delete(render);
+      if (editor) doc?.editors.delete(editor);
       editor?.dispose();
     },
   };
@@ -296,12 +300,77 @@ export const documentsTestApi = {
   save: (path: string) => saveDocument(documentsTestApi.find(path)!),
   keepLocal: (path: string) => keepLocal(documentsTestApi.find(path)!),
   reload: (path: string) => reloadFromDisk(documentsTestApi.find(path)!),
+  markers: (path: string) =>
+    monaco.editor.getModelMarkers({ owner: "msbuild", resource: documentsTestApi.find(path)!.model.uri }).length,
 };
 
-export async function openDocument(path: string): Promise<void> {
-  const existing = byPath.get(path);
+/** 1-based line/column, as MSBuild reports them. */
+export interface Reveal {
+  line: number;
+  column: number;
+}
+
+function reveal(doc: OpenDoc, at?: Reveal) {
+  if (!at) return;
+  // The panel's editor may be created on the next tick.
+  setTimeout(() => {
+    const ed = [...doc.editors][0];
+    if (!ed) return;
+    const pos = { lineNumber: Math.max(1, at.line), column: Math.max(1, at.column) };
+    ed.setPosition(pos);
+    ed.revealPositionInCenter(pos);
+    ed.focus();
+  }, 0);
+}
+
+const normPath = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+
+export interface MarkerItem {
+  line: number;
+  column: number;
+  endLine: number;
+  endColumn: number;
+  message: string;
+  severity: "error" | "warning" | "info";
+  code: string | null;
+}
+let lastMarkers = new Map<string, MarkerItem[]>();
+
+/** Show build diagnostics as editor markers (squiggles) in open documents;
+ * documents opened later pick up the same markers. */
+export function setBuildMarkers(byFile: Map<string, MarkerItem[]>) {
+  lastMarkers = new Map([...byFile].map(([k, v]) => [normPath(k), v]));
+  for (const doc of docs.values()) applyMarkers(doc);
+}
+
+function applyMarkers(doc: OpenDoc) {
+  {
+    const items = lastMarkers.get(normPath(doc.path)) ?? [];
+    monaco.editor.setModelMarkers(
+      doc.model,
+      "msbuild",
+      items.map((d) => ({
+        startLineNumber: Math.max(1, d.line),
+        startColumn: Math.max(1, d.column),
+        endLineNumber: Math.max(1, d.endLine || d.line),
+        endColumn: Math.max(1, d.endColumn > d.column ? d.endColumn : d.column + 1),
+        message: d.code ? `${d.code}: ${d.message}` : d.message,
+        severity:
+          d.severity === "error"
+            ? monaco.MarkerSeverity.Error
+            : d.severity === "warning"
+              ? monaco.MarkerSeverity.Warning
+              : monaco.MarkerSeverity.Info,
+      })),
+    );
+  }
+}
+
+export async function openDocument(path: string, at?: Reveal): Promise<void> {
+  const existing = byPath.get(path) ?? byPath.get(path.replace(/\//g, "\\"));
   if (existing !== undefined && dock.getPanel(panelId(existing))) {
     dock.getPanel(panelId(existing))!.api.setActive();
+    reveal(docs.get(existing)!, at);
     return;
   }
   const d = await ipc.docOpen(path);
@@ -320,12 +389,14 @@ export async function openDocument(path: string): Promise<void> {
       queue: Promise.resolve(),
       suppress: false,
       refresh: new Set(),
+      editors: new Set(),
     };
     const created = doc;
     model.onDidChangeContent((e) => onUserEdit(created, e));
     docs.set(d.id, doc);
     byPath.set(path, d.id);
     byPath.set(d.path, d.id);
+    applyMarkers(doc);
   }
   const anchor = dock.panels.find((p) => p.id.startsWith("doc:") || p.id === "welcome");
   dock.addPanel({
@@ -336,4 +407,5 @@ export async function openDocument(path: string): Promise<void> {
     params: { docId: doc.id },
     position: anchor ? { referencePanel: anchor.id, direction: "within" } : undefined,
   });
+  reveal(doc, at);
 }

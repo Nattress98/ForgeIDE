@@ -119,6 +119,11 @@ impl RunHandle {
     pub fn stop(&self) {
         self.running.kill();
     }
+
+    /// A [`crate::build::Canceller`] that stops this run from another thread.
+    pub fn canceller(&self) -> crate::build::Canceller {
+        crate::build::Canceller(self.running.clone())
+    }
 }
 
 /// Start `dotnet run` for `request`.

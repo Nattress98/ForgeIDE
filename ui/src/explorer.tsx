@@ -5,6 +5,7 @@ import { listen } from "@tauri-apps/api/event";
 import { For, Show, createEffect, createSignal, type Accessor } from "solid-js";
 import { ipc, type DirEntry, type Support, type TreeNode, type Workspace } from "./ipc";
 import { openDocument } from "./documents";
+import { setStartupProject, startupProject } from "./buildui";
 
 // Bumped per directory path when its listing may have changed.
 const [fsTick, setFsTick] = createSignal(new Map<string, number>());
@@ -80,9 +81,12 @@ function NodeRow(props: { node: TreeNode; depth: number }) {
   return (
     <>
       <div
-        class={`tree-row ${n.missing ? "muted" : ""}`}
+        class={`tree-row ${n.missing ? "muted" : ""} ${n.kind === "project" && n.path === startupProject() ? "startup" : ""}`}
         style={{ "padding-left": `${props.depth * 14 + 8}px` }}
-        onClick={() => setOpen(!open())}
+        onClick={() => {
+          setOpen(!open());
+          if (n.kind === "project" && n.path && !n.missing) setStartupProject(n.path);
+        }}
         onDblClick={() => n.kind === "project" && n.path && void openDocument(n.path)}
         title={n.missing ? `${n.path} (missing on disk)` : (n.path ?? n.name)}
       >

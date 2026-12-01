@@ -1,6 +1,7 @@
 // Release builds on Windows must not open a console window.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod buildrun;
 mod docs;
 mod perf;
 mod workspace;
@@ -22,6 +23,7 @@ fn main() {
         .plugin(tauri_plugin_dialog::init())
         .manage(perf)
         .manage(docs::DocState::default())
+        .manage(buildrun::ProcState::default())
         .setup(|app| {
             perf::start_watchdog(app.handle());
             workspace::prewarm_toolchain();
@@ -41,6 +43,10 @@ fn main() {
             docs::doc_disk_text,
             docs::doc_accept_disk,
             docs::doc_keep_local,
+            buildrun::build_start,
+            buildrun::run_start,
+            buildrun::proc_cancel,
+            buildrun::launch_profiles,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Forge");

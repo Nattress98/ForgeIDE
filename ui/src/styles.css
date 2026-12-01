@@ -150,3 +150,62 @@ button:hover {
   padding: 12px;
   color: #888;
 }
+
+.toolbar .sep {
+  width: 1px;
+  height: 18px;
+  background: #444;
+  margin: 0 4px;
+}
+select {
+  background: #3a3d41;
+  color: #ddd;
+  border: 1px solid #4a4d51;
+  border-radius: 3px;
+  font: inherit;
+}
+button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tree-row.startup {
+  font-weight: 600;
+}
+.output {
+  height: 100%;
+  overflow: auto;
+  font-family: Consolas, "Cascadia Mono", Menlo, monospace;
+  font-size: 12px;
+  padding: 4px 8px;
+  white-space: pre;
+  box-sizing: border-box;
+}
+.problems {
+  height: 100%;
+  overflow: auto;
+}
+.problem {
+  display: grid;
+  grid-template-columns: 20px 70px 1fr auto auto;
+  gap: 8px;
+  padding: 2px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.problem:hover {
+  background: #2a2d2e;
+}
+.problem .msg {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.problem .loc,
+.problem .proj {
+  color: #888;
+}
+.problem.error .sev {
+  color: #e05050;
+}
+.problem.warning .sev {
+  color: #e0a030;
+}

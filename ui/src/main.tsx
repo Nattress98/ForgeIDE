@@ -6,13 +6,27 @@ import { monaco } from "./monaco";
 import { mark, maybeRunMeasurement, reportReady } from "./perf";
 import { documentComponents, documentTabs, documentsTestApi, initDocuments, openDocument } from "./documents";
 import { Explorer } from "./explorer";
-import { ipc, type Workspace } from "./ipc";
+import { ipc, type TreeNode, type Workspace } from "./ipc";
+import {
+  OutputPanel,
+  ProblemsPanel,
+  configuration,
+  running,
+  setConfiguration,
+  setPanelActivator,
+  setStartupProject,
+  startBuild,
+  startRun,
+  startupProject,
+  stop,
+  buildTestApi,
+} from "./buildui";
 import "./styles.css";
 
 // Records whether the embedded bundle or a dev server is being measured.
 mark(`ui-modules-loaded (${location.origin})`);
 
-const LAYOUT_KEY = "forge.layout.v2";
+const LAYOUT_KEY = "forge.layout.v3";
 
 const WELCOME = `// Welcome to Forge.
 //
@@ -34,7 +48,9 @@ async function openWorkspace(directory: boolean) {
   if (typeof picked !== "string") return;
   setStatus(`Loading ${picked}…`);
   try {
-    setWorkspace(await ipc.openWorkspace(picked));
+    const ws = await ipc.openWorkspace(picked);
+    setWorkspace(ws);
+    setStartupProject(firstRunnable(ws.tree));
     setStatus("");
   } catch (e) {
     setWorkspace(undefined);
@@ -42,12 +58,44 @@ async function openWorkspace(directory: boolean) {
   }
 }
 
+/** First project in the tree (default startup project). */
+function firstRunnable(n: TreeNode): string | null {
+  if (n.kind === "project" && n.path && !n.missing) return n.path;
+  for (const c of n.children) {
+    const p = firstRunnable(c);
+    if (p) return p;
+  }
+  return null;
+}
+
+/** Build the solution if there is one, else the startup project. */
+const buildTarget = () => workspace()?.solution ?? startupProject();
+const shortName = (p: string | null) => (p ? (p.split(/[\\/]/).pop() ?? p).replace(/\.\w+proj$/, "") : "none");
+
 function Toolbar() {
   return (
     <div class="toolbar">
       <span class="brand">Forge</span>
       <button onClick={() => void openWorkspace(true)}>Open Folder…</button>
       <button onClick={() => void openWorkspace(false)}>Open Solution…</button>
+      <span class="sep" />
+      <select value={configuration()} onChange={(e) => setConfiguration(e.currentTarget.value)}>
+        <option>Debug</option>
+        <option>Release</option>
+      </select>
+      <button disabled={!buildTarget() || !!running()} onClick={() => void startBuild(buildTarget()!)}>
+        Build
+      </button>
+      <button
+        disabled={!startupProject() || !!running()}
+        onClick={() => void startRun(startupProject()!)}
+        title="Run the startup project (click a project in Solution Explorer to choose)"
+      >
+        ▶ Run {shortName(startupProject())}
+      </button>
+      <button disabled={!running()} onClick={stop}>
+        ■ Stop
+      </button>
       <span class="status">{status()}</span>
     </div>
   );
@@ -104,6 +152,12 @@ function defaultLayout(api: DockviewApi) {
     position: { referencePanel: "welcome", direction: "below" },
     initialHeight: 180,
   });
+  api.addPanel({
+    id: "problems",
+    component: "problems",
+    title: "Problems",
+    position: { referencePanel: "output", direction: "within" },
+  });
 }
 
 render(() => <Toolbar />, document.getElementById("toolbar")!);
@@ -118,13 +172,16 @@ const api = createDockview(document.getElementById("dock")!, {
         return welcomePanel();
       case "explorer":
         return solidPanel(() => <Explorer workspace={workspace} status={status} />);
+      case "problems":
+        return solidPanel(() => <ProblemsPanel />);
       default:
-        return solidPanel(() => <div class="placeholder">Build output appears here (SLICE-06 UI)</div>);
+        return solidPanel(() => <OutputPanel />);
     }
   },
   createTabComponent: (options) => documentTabs[options.name as keyof typeof documentTabs]?.(),
 });
 initDocuments(api);
+setPanelActivator((id) => api.getPanel(id)?.api.setActive());
 
 const saved = localStorage.getItem(LAYOUT_KEY);
 try {
@@ -149,5 +206,6 @@ Object.assign(window, {
     },
     openDocument,
     docs: documentsTestApi,
+    build: buildTestApi,
   },
 });

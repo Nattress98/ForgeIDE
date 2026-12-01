@@ -320,6 +320,19 @@ pub enum BuildError {
     ArtifactDir(std::io::Error),
 }
 
+/// Cloneable, thread-safe handle that kills a build's (or run's) whole
+/// process tree. Lets one thread consume the events while another (e.g. a
+/// UI "Stop" button) cancels.
+#[derive(Debug, Clone)]
+pub struct Canceller(pub(crate) Running);
+
+impl Canceller {
+    /// Kill the process tree. Safe to call repeatedly or after exit.
+    pub fn cancel(&self) {
+        self.0.kill();
+    }
+}
+
 /// A running build.
 pub struct BuildHandle {
     running: Running,
@@ -347,6 +360,11 @@ impl BuildHandle {
     /// `Finished` event follows with `cancelled: true`.
     pub fn cancel(&self) {
         self.running.kill();
+    }
+
+    /// A [`Canceller`] usable from another thread.
+    pub fn canceller(&self) -> Canceller {
+        Canceller(self.running.clone())
     }
 
     /// Block until the build finishes, discarding streamed events.

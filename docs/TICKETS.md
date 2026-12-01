@@ -1,4 +1,4 @@
-﻿# Forge IDE — Ticket Board
+# Forge IDE — Ticket Board
 
 Local tracker. Status: `TODO` · `IN PROGRESS` · `BLOCKED` · `REVIEW` · `DONE`.
 Owner: `lead` (main session) or `agent:<name>` (delegated subagent).
@@ -48,7 +48,7 @@ Spec: `docs/VERTICAL-SLICE.md`. "Proposed owner" = intended delegation once star
 | SLICE-03 | Document model (rope, disk/saved/buffer) + watcher + reconciliation | agent (Sonnet) + lead | DONE: core plus UI wiring. Monaco edits go to the Rust buffer in per-document order with drift detection; disk reloads arrive as line-diff edits (cursor kept); conflict banner (Compare / Reload / Keep); delete/restore; dirty-close prompt. **E2E smoke test** (`ui/tests/smoke.mjs`, CI on Windows) covers reload, conflict, keep+save and delete | S5 |
 | SLICE-04 | `.sln`/`.slnx` parser + MSBuild evaluation + support tiers | agent (Sonnet) + lead | DONE: core plus Solution Explorer (solution folders, projects with support badges/tooltips, lazy file listing refreshed on fs events, Open Folder/Solution); toolchain detection cached at start-up | — |
 | SLICE-05 | Generic LSP client + Roslyn descriptor + acquisition/consent + Monaco providers; pin MSBuild to the SDK | lead | TODO | S2, S6 |
-| SLICE-06 | Build runner + diagnostics parsing + run + launch settings (core) | agent (Sonnet) | DONE (core, merged with a lead fix: SolutionDir for VS MSBuild packages.config restore); Problems panel UI next (lead) | — |
+| SLICE-06 | Build runner + diagnostics parsing + run + launch settings (core) | agent (Sonnet) | DONE: core (lead fix: SolutionDir for VS MSBuild packages.config restore) plus UI: Build/Run/Stop toolbar, Debug/Release, startup project (click in Solution Explorer), Output panel (streamed, capped), Problems panel with click-to-source, build errors as editor markers. Covered by the e2e smoke test (build, run output, CS0029 location and marker). Gap: solutions always build with the SDK (per-project VS fallback inside a .sln not yet) | — |
 | SLICE-07 | DAP client + netcoredbg CI build (incl. osx-x64 attempt) + launch logic + debug UI | lead | TODO | S3 |
 | SLICE-08 | PTY + xterm.js + Claude profile + state detection | agent (Sonnet), lead review | IN PROGRESS: core merged (PTY sessions with replay, Claude launch, native `http` hooks to a token-protected 127.0.0.1 receiver, interrupt/quiet fallbacks). **S4 verified live 2026-12-01 with real Claude Code 2.1.333:** http hooks to loopback fire; `--settings` hooks merge; `PermissionRequest` detects permission prompts immediately; `SessionStart` isn't delivered over http (fallback covers it); graceful `stop()` added. Details in research/05 "Live verification". xterm.js panel next (lead) | S4 |
 | SLICE-09 | Cross-OS run, measurement report, matrix update → Phase 1 go/no-go | lead | TODO | all |
