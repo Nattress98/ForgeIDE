@@ -1180,3 +1180,117 @@ select.config {
 .find-row.small label {
   white-space: nowrap;
 }
+
+/* ------------------------------------------------------------------ debugger */
+
+.debug-bp-glyph {
+  background: radial-gradient(circle at center, #e51400 0 5.5px, transparent 6.5px) center / 100% 100% no-repeat;
+  cursor: pointer;
+}
+.debug-current-line {
+  background: #ffd84a40;
+}
+.debug-frame-line {
+  background: #8fb57333;
+}
+.debug-current-glyph,
+.debug-frame-glyph {
+  position: relative;
+}
+.debug-current-glyph::before,
+.debug-frame-glyph::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  top: 5px;
+  border-left: 11px solid #ffd84a;
+  border-top: 5px solid transparent;
+  border-bottom: 5px solid transparent;
+}
+.debug-frame-glyph::before {
+  border-left-color: var(--ok);
+}
+.status-item.debug-status {
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.status-item.debug-status.paused {
+  color: #ffd84a;
+}
+.dbg-panel {
+  height: 100%;
+  overflow: auto;
+  background: var(--bg-side);
+  font-size: 12px;
+}
+.var-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 1px 8px 1px 0;
+  white-space: nowrap;
+  min-height: 20px;
+}
+.var-row:hover,
+.frame-row:hover {
+  background: var(--bg-elev);
+}
+.scope-row {
+  cursor: pointer;
+  font-weight: 600;
+}
+.var-twisty {
+  width: 16px;
+  display: inline-flex;
+  justify-content: center;
+  cursor: pointer;
+  color: var(--fg-muted);
+}
+.var-twisty .ic {
+  transition: transform 0.08s;
+}
+.var-twisty.open .ic {
+  transform: rotate(90deg);
+}
+.var-name {
+  color: var(--cs);
+}
+.var-value {
+  color: var(--fg);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.var-type {
+  color: var(--fg-dim);
+  margin-left: auto;
+}
+.watch-remove {
+  cursor: pointer;
+}
+.watch-input {
+  width: 100%;
+  box-sizing: border-box;
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-elev);
+  color: var(--fg);
+  padding: 4px 8px;
+  font: inherit;
+  outline: none;
+}
+.frame-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 2px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.frame-row.on {
+  background: var(--bg-sel);
+}
+.frame-loc {
+  color: var(--fg-muted);
+}

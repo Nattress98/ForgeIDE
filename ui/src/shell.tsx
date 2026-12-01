@@ -3,6 +3,18 @@ import { For, Show, createSignal, type Accessor } from "solid-js";
 import type { Workspace } from "./ipc";
 import { activeInfo } from "./documents";
 import { configuration, running, setConfiguration, startBuild, startRun, startupProject, stop } from "./buildui";
+import {
+  debugActive,
+  debugContinue,
+  debugLabel,
+  debugNext,
+  debugPause,
+  debugState,
+  debugStepIn,
+  debugStepOut,
+  debugStop,
+  startDebug,
+} from "./debugui";
 import { claudeState } from "./terminal";
 import { toggleTheme } from "./theme";
 import { lspConsent, lspStatus, setLspStatus } from "./lsp";
@@ -69,11 +81,28 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
           icon="play"
           cls="run"
           title={startupProject() ? `Run ${stem(startupProject())} (Ctrl+F5)` : "Run: choose a startup project in Solution Explorer"}
-          disabled={!startupProject() || !!running()}
+          disabled={!startupProject() || !!running() || debugActive()}
           onClick={() => void startRun(startupProject()!)}
         />
         <IconButton icon="square" cls="stop" title="Stop (Shift+F5)" disabled={!running()} onClick={stop} />
-        <IconButton icon="bug" title="Start debugging (F5) — coming with SLICE-07" disabled onClick={() => {}} />
+        <Show
+          when={debugActive()}
+          fallback={
+            <IconButton
+              icon="bug"
+              title={startupProject() ? "Start debugging (F5)" : "Debug: choose a startup project in Solution Explorer"}
+              disabled={!startupProject() || !!running()}
+              onClick={() => void startDebug(startupProject()!)}
+            />
+          }
+        >
+          <IconButton icon="play" cls="run" title="Continue (F5)" disabled={debugState() !== "paused"} onClick={() => void debugContinue()} />
+          <IconButton icon="pause" title="Break all" disabled={debugState() !== "running"} onClick={() => void debugPause()} />
+          <IconButton icon="step-forward" title="Step over (F10)" disabled={debugState() !== "paused"} onClick={() => void debugNext()} />
+          <IconButton icon="arrow-down-to-line" title="Step into (F11)" disabled={debugState() !== "paused"} onClick={() => void debugStepIn()} />
+          <IconButton icon="arrow-up-from-line" title="Step out (Shift+F11)" disabled={debugState() !== "paused"} onClick={() => void debugStepOut()} />
+          <IconButton icon="square" cls="stop" title="Stop debugging (Shift+F5)" onClick={() => void debugStop()} />
+        </Show>
         <span class="divider" />
         <IconButton icon="save" title="Save (Ctrl+S)" onClick={props.actions.saveActive} />
         <IconButton icon="search" title="Go to All: files, types, members (Ctrl+T)" onClick={() => props.actions.showPanel("goto")} />
@@ -142,6 +171,11 @@ export function StatusBar(props: { workspace: Accessor<Workspace | undefined> })
         <Show when={running()}>
           <span class="status-item busy">
             <Icon name="loader" class="spin" /> {running()!.kind === "build" ? "Building…" : "Running…"}
+          </span>
+        </Show>
+        <Show when={debugLabel()}>
+          <span class={`status-item debug-status ${debugState()}`}>
+            <Icon name="bug" /> {debugLabel()}
           </span>
         </Show>
         <LspStatusItem />

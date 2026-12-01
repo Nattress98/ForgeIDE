@@ -138,6 +138,15 @@ export async function startRun(project: string) {
   }
 }
 
+/** Output-panel access for the debugger. */
+export const appendOutput = append;
+export function clearOutput() {
+  setLines([]);
+}
+export function activateOutput() {
+  onActivate?.("output");
+}
+
 export function stop() {
   const r = running();
   if (r) void invoke("proc_cancel", { id: r.id });

@@ -26,6 +26,7 @@ import {
   startupProject,
   stop,
 } from "./buildui";
+import { CallStackPanel, LocalsPanel, WatchPanel, debugTestApi, handleDebugKey, initDebug } from "./debugui";
 import { claudePanel, setTerminalWorkspace, shellPanel } from "./terminal";
 import { ActivityBar, LspConsentBar, StatusBar, TopBar, type ShellActions } from "./shell";
 import { cleanupDocument, initLsp, lspConsent, lspDebug, lspStatus } from "./lsp";
@@ -142,6 +143,9 @@ const PANELS: Record<string, { title: string; component: string; position?: (api
   output: { title: "Output", component: "output" },
   problems: { title: "Problems", component: "problems" },
   find: { title: "Find Results", component: "find", position: () => ({ direction: "below" }) },
+  locals: { title: "Locals", component: "locals", position: () => ({ direction: "below" }) },
+  callstack: { title: "Call Stack", component: "callstack", position: () => ({ direction: "below" }) },
+  watch: { title: "Watch", component: "watch", position: () => ({ direction: "below" }) },
   claude: { title: "Claude", component: "claude", position: () => ({ direction: "right" }) },
 };
 
@@ -153,6 +157,9 @@ const GROUP_OF: Record<string, string[]> = {
   output: ["terminal", "problems", "find"],
   problems: ["terminal", "output", "find"],
   find: ["output", "terminal", "problems"],
+  locals: ["callstack", "watch", "output", "terminal", "problems", "find"],
+  callstack: ["locals", "watch", "output", "terminal", "problems", "find"],
+  watch: ["locals", "callstack", "output", "terminal", "problems", "find"],
 };
 
 function showPanel(api: DockviewApi, id: string) {
@@ -222,6 +229,12 @@ api = createDockview(document.getElementById("dock")!, {
         return solidPanel(() => <ProblemsPanel />);
       case "find":
         return solidPanel(() => <FindPanel />);
+      case "locals":
+        return solidPanel(() => <LocalsPanel />);
+      case "callstack":
+        return solidPanel(() => <CallStackPanel />);
+      case "watch":
+        return solidPanel(() => <WatchPanel />);
       default:
         return solidPanel(() => <OutputPanel />);
     }
@@ -234,6 +247,13 @@ initEditorCommands();
 initGoTo(() => workspace()?.root);
 initFind(() => workspace()?.root, () => showPanel(api, "find"));
 setPanelActivator((id) => api.getPanel(id)?.api.setActive());
+initDebug({
+  showPanels: () => {
+    showPanel(api, "callstack");
+    showPanel(api, "watch");
+    showPanel(api, "locals");
+  },
+});
 api.onDidActivePanelChange((e) => e.panel && PANELS[e.panel.id] && setActivePanel(e.panel.id));
 
 const saved = localStorage.getItem(LAYOUT_KEY);
@@ -257,7 +277,9 @@ window.addEventListener(
     const key = e.key.toLowerCase();
     const buildTarget = workspace()?.solution ?? startupProject();
     const handled = () => (e.preventDefault(), e.stopPropagation());
-    if (ctrl && e.shiftKey && key === "b" && buildTarget) {
+    if (handleDebugKey(e, startupProject())) {
+      handled();
+    } else if (ctrl && e.shiftKey && key === "b" && buildTarget) {
       handled();
       void startBuild(buildTarget);
     } else if (ctrl && e.key === "F5" && startupProject() && !running()) {
@@ -311,6 +333,7 @@ Object.assign(window, {
     openDocument,
     docs: documentsTestApi,
     build: buildTestApi,
+    debug: debugTestApi,
     tokenize: (text: string, lang: string) => monaco.editor.tokenize(text, lang),
     lspStatus: () => lspStatus(),
     lspConsent: (accept: boolean) => lspConsent(accept),

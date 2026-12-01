@@ -339,6 +339,18 @@ export function activeSelectionText(): string {
   return text.includes("\n") ? "" : text;
 }
 
+/** The document (path + model) a Monaco model belongs to, if any. */
+export const docOfModel = (m: monaco.editor.ITextModel) => {
+  const d = byModel(m);
+  return d && { path: d.path, model: d.model };
+};
+
+/** The model of an open document, looked up by any spelling of its path. */
+export const modelOfPath = (path: string) => {
+  const id = byPath.get(path) ?? byPath.get(normPath(path));
+  return id === undefined ? undefined : docs.get(id)?.model;
+};
+
 /** Paths of all open documents. */
 export const openPaths = () => [...docs.values()].map((d) => d.path);
 
@@ -516,7 +528,7 @@ export const lspUriOf = (m: monaco.editor.ITextModel) => byModel(m)?.uri;
 export const flushModel = (m: monaco.editor.ITextModel) => byModel(m)?.queue ?? Promise.resolve();
 
 export async function openDocument(path: string, at?: Reveal): Promise<void> {
-  const existing = byPath.get(path) ?? byPath.get(path.replace(/\//g, "\\"));
+  const existing = byPath.get(path) ?? byPath.get(path.replace(/\//g, "\\")) ?? byPath.get(normPath(path));
   if (existing !== undefined && dock.getPanel(panelId(existing))) {
     dock.getPanel(panelId(existing))!.api.setActive();
     reveal(docs.get(existing)!, at);

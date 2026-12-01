@@ -1,6 +1,10 @@
 // App-chrome icons: Lucide (ISC licence), imported per icon as raw SVG so only
 // the icons used are bundled. (Monaco keeps its own codicons internally.)
+import arrowDownToLine from "lucide-static/icons/arrow-down-to-line.svg?raw";
+import arrowUpFromLine from "lucide-static/icons/arrow-up-from-line.svg?raw";
 import bug from "lucide-static/icons/bug.svg?raw";
+import pause from "lucide-static/icons/pause.svg?raw";
+import stepForward from "lucide-static/icons/step-forward.svg?raw";
 import chevronDown from "lucide-static/icons/chevron-down.svg?raw";
 import chevronRight from "lucide-static/icons/chevron-right.svg?raw";
 import file from "lucide-static/icons/file.svg?raw";
@@ -29,6 +33,10 @@ import triangleAlert from "lucide-static/icons/triangle-alert.svg?raw";
 import x from "lucide-static/icons/x.svg?raw";
 
 const ICONS = {
+  "arrow-down-to-line": arrowDownToLine,
+  "arrow-up-from-line": arrowUpFromLine,
+  pause,
+  "step-forward": stepForward,
   bug,
   "chevron-down": chevronDown,
   "chevron-right": chevronRight,
