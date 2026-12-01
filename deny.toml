@@ -19,10 +19,10 @@ allow = [
 ]
 # Crate-scoped exceptions; never widen the global allow list for these.
 exceptions = [
-    # D13 (PROPOSED): file watcher. notify is CC0-1.0; xxhash-rust (via notify 9) is BSL-1.0.
+    # D13 (APPROVED): file watcher. notify is CC0-1.0; xxhash-rust (via notify 9) is BSL-1.0.
     { crate = "notify", allow = ["CC0-1.0"] },
     { crate = "xxhash-rust", allow = ["BSL-1.0"] },
-    # D14 (PROPOSED): MPL-2.0 (file-level copyleft) via Tauri/wry (Servo CSS crates) and dirs.
+    # D14 (APPROVED): MPL-2.0 (file-level copyleft) via Tauri/wry (Servo CSS crates) and dirs.
     # Used unmodified; source available on crates.io.
     { crate = "cssparser", allow = ["MPL-2.0"] },
     { crate = "cssparser-macros", allow = ["MPL-2.0"] },
