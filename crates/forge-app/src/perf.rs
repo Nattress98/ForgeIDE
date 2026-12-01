@@ -186,7 +186,9 @@ fn sample_memory() -> Option<Memory> {
         tree.extend(
             sys.processes()
                 .iter()
-                .filter(|(_, p)| p.parent() == Some(parent))
+                // On Linux sysinfo also lists threads (tasks) as processes, which
+                // would count the same memory once per thread.
+                .filter(|(_, p)| p.parent() == Some(parent) && p.thread_kind().is_none())
                 .map(|(pid, _)| *pid),
         );
         i += 1;
