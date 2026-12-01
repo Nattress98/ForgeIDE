@@ -152,7 +152,7 @@ impl Env {
     fn external_write(&mut self, i: usize) {
         self.counter += 1;
         let n = self.counter;
-        let eol = if n % 3 == 0 { "\r\n" } else { "\n" };
+        let eol = if n.is_multiple_of(3) { "\r\n" } else { "\n" };
         let body = format!(
             "// ext {n} \u{1F600}{eol}{}",
             format!("line{eol}").repeat(n % 5)

@@ -52,10 +52,10 @@ pub fn discover(folder: &Path) -> Vec<Candidate> {
                 if !SKIPPED_DIRS.iter().any(|s| name.eq_ignore_ascii_case(s)) {
                     pending.push(path);
                 }
-            } else if ft.is_file() {
-                if let Some(kind) = classify(&path) {
-                    found.push(Candidate { kind, path });
-                }
+            } else if ft.is_file()
+                && let Some(kind) = classify(&path)
+            {
+                found.push(Candidate { kind, path });
             }
         }
     }

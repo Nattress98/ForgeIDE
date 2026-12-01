@@ -78,10 +78,11 @@ pub fn normalize_path(path: &Path) -> PathBuf {
     if let Ok(p) = dunce::canonicalize(path) {
         return p;
     }
-    if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
-        if !parent.as_os_str().is_empty() && parent != path {
-            return normalize_path(parent).join(name);
-        }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && !parent.as_os_str().is_empty()
+        && parent != path
+    {
+        return normalize_path(parent).join(name);
     }
     dunce::simplified(path).to_path_buf()
 }
@@ -204,10 +205,12 @@ const RACY_WINDOW: Duration = Duration::from_secs(2);
 fn stamp(path: &Path, prev: Option<&Stamp>) -> Option<Stamp> {
     let meta = fs::metadata(path).ok().filter(|m| m.is_file())?;
     let (len, mtime) = (meta.len(), meta.modified().ok());
-    if let Some(p) = prev {
-        if !p.racy && p.len == len && p.mtime == mtime {
-            return Some(*p);
-        }
+    if let Some(p) = prev
+        && !p.racy
+        && p.len == len
+        && p.mtime == mtime
+    {
+        return Some(*p);
     }
     let hash = hash_bytes(&fs::read(path).ok()?);
     let racy = match mtime {

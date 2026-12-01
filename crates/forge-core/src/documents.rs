@@ -520,10 +520,15 @@ fn decode(bytes: &[u8], path: &Path) -> Result<(String, Encoding, LineEnding), D
 }
 
 fn decode_utf16(bytes: &[u8], conv: fn([u8; 2]) -> u16) -> Option<String> {
-    if bytes.len() % 2 != 0 {
+    if !bytes.len().is_multiple_of(2) {
         return None;
     }
-    let units: Vec<u16> = bytes.chunks_exact(2).map(|c| conv([c[0], c[1]])).collect();
+    let units: Vec<u16> = bytes
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| conv([c[0], c[1]]))
+        .collect();
     String::from_utf16(&units).ok()
 }
 

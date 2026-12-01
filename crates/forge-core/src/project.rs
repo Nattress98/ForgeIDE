@@ -131,7 +131,7 @@ fn is_framework_tfm(tfm: &str) -> bool {
 fn attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
     e.attributes()
         .flatten()
-        .find(|a| a.key.local_name().as_ref() == name.as_bytes())
+        .find(|a| a.key.local_name().as_ref() == name)
         .and_then(|a| {
             a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
                 .ok()
@@ -205,7 +205,7 @@ fn parse_project_xml(text: &str) -> Result<StaticProjectInfo, String> {
         match &ev {
             Event::Start(e) | Event::Empty(e) => {
                 let is_start = matches!(ev, Event::Start(_));
-                let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+                let name = e.local_name().as_ref().to_owned();
                 let parent = stack.last().map(String::as_str);
                 if !seen_root {
                     seen_root = true;
@@ -278,7 +278,7 @@ fn parse_project_xml(text: &str) -> Result<StaticProjectInfo, String> {
             }
             Event::Text(t) => {
                 if let Some(target) = &text_target {
-                    let value = t.decode().map_err(|e| e.to_string())?.trim().to_string();
+                    let value = t.xml10_content().trim().to_string();
                     apply_property(&mut info, &mut open_package, target, &value);
                 }
             }

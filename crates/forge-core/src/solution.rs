@@ -1,4 +1,4 @@
-﻿//! Solution model: native, read-only parsers for `.sln` (format 12.00) and
+//! Solution model: native, read-only parsers for `.sln` (format 12.00) and
 //! `.slnx`, producing one unified [`Solution`] tree.
 //!
 //! Forge never writes, converts or rewrites solution files. Parsing is
@@ -454,7 +454,7 @@ fn apply_project_config(mappings: &mut Vec<ProjectConfigMapping>, lhs: &str, rhs
 fn attr(e: &BytesStart<'_>, name: &str) -> Option<String> {
     e.attributes()
         .flatten()
-        .find(|a| a.key.local_name().as_ref() == name.as_bytes())
+        .find(|a| a.key.local_name().as_ref() == name)
         .and_then(|a| {
             a.normalized_value(quick_xml::XmlVersion::Implicit1_0)
                 .ok()
@@ -510,10 +510,10 @@ pub fn parse_slnx(text: &str, sln_path: &Path) -> Result<Solution, SolutionError
             Event::Start(e) => (Some(e), true, false),
             Event::Empty(e) => (Some(e), false, true),
             Event::End(_) => {
-                if let Some(name) = stack.pop() {
-                    if name == "Folder" {
-                        current_folder.clear();
-                    }
+                if let Some(name) = stack.pop()
+                    && name == "Folder"
+                {
+                    current_folder.clear();
                 }
                 (None, false, false)
             }
@@ -521,7 +521,7 @@ pub fn parse_slnx(text: &str, sln_path: &Path) -> Result<Solution, SolutionError
             _ => (None, false, false),
         };
         let Some(e) = e else { continue };
-        let name = String::from_utf8_lossy(e.local_name().as_ref()).into_owned();
+        let name = e.local_name().as_ref().to_owned();
         match name.as_str() {
             "Folder" => {
                 if let Some(n) = attr(e, "Name") {
