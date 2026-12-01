@@ -182,7 +182,15 @@ fn load(path: &Path, tc: &Toolchain) -> Result<(PathBuf, Option<PathBuf>, TreeNo
     // A folder: use its first solution if there is one, else list projects.
     let solution_path = if path.is_dir() {
         let found = discover(path);
-        match found.iter().find(|c| c.kind == CandidateKind::Solution) {
+        // Only a solution directly in the chosen folder stands in for it; a
+        // solution in a subfolder must not change the workspace to that subfolder.
+        let top_level = |c: &&forge_core::discovery::Candidate| {
+            c.kind == CandidateKind::Solution
+                && c.path
+                    .parent()
+                    .is_some_and(|d| normalize_path(d) == normalize_path(path))
+        };
+        match found.iter().find(top_level) {
             Some(c) => Some(c.path.clone()),
             None => {
                 let projects = found
