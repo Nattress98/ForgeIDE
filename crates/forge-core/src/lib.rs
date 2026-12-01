@@ -7,12 +7,14 @@
 
 pub mod build;
 pub mod claude;
+pub mod dap;
 pub mod diagnostics;
 pub mod discovery;
 pub mod documents;
 pub mod fssync;
 pub mod launch_settings;
 pub mod lsp;
+pub mod netcoredbg;
 mod proc_tree;
 pub mod project;
 pub mod roslyn;
