@@ -6,6 +6,7 @@
 //! vertical-slice tickets (SLICE-03 onwards).
 
 pub mod build;
+pub mod claude;
 pub mod diagnostics;
 pub mod discovery;
 pub mod documents;
@@ -15,6 +16,7 @@ mod proc_tree;
 pub mod project;
 pub mod run;
 pub mod solution;
+pub mod term;
 pub mod toolchain;
 
 /// Forge version, taken from the workspace manifest.

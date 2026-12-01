@@ -8,6 +8,8 @@ node_modules/
 # .NET build output (spikes, test fixtures)
 bin/
 obj/
+# ...but not Rust binary-target sources
+!crates/*/src/bin/
 packages/
 *.binlog
 *.user
