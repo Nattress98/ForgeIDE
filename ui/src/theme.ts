@@ -13,13 +13,54 @@ monaco.editor.defineTheme("forge-dark", {
   base: "vs-dark",
   inherit: true,
   rules: [
+    // Syntax colours (before/beneath semantic tokens), Visual Studio Dark-like.
     { token: "", foreground: "d6cfc4" },
-    { token: "comment", foreground: "7d8a6e", fontStyle: "italic" },
-    { token: "keyword", foreground: "cf8fd6" },
-    { token: "type", foreground: "e5c07b" },
-    { token: "type.identifier", foreground: "e5c07b" },
-    { token: "string", foreground: "a5c48a" },
-    { token: "number", foreground: "d19a66" },
+    { token: "comment", foreground: "6a9955" },
+    { token: "keyword", foreground: "569cd6" },
+    { token: "type", foreground: "4ec9b0" },
+    { token: "type.identifier", foreground: "4ec9b0" },
+    { token: "string", foreground: "d69d85" },
+    { token: "number", foreground: "b5cea8" },
+    // Semantic tokens from Roslyn (legend names), as Visual Studio classifies.
+    { token: "namespace", foreground: "d6cfc4" },
+    { token: "class", foreground: "4ec9b0" },
+    { token: "recordClass", foreground: "4ec9b0" },
+    { token: "delegate", foreground: "4ec9b0" },
+    { token: "struct", foreground: "86c691" },
+    { token: "recordStruct", foreground: "86c691" },
+    { token: "interface", foreground: "b8d7a3" },
+    { token: "enum", foreground: "b8d7a3" },
+    { token: "typeParameter", foreground: "b8d7a3" },
+    { token: "module", foreground: "4ec9b0" },
+    { token: "method", foreground: "dcdcaa" },
+    { token: "extensionMethod", foreground: "dcdcaa" },
+    { token: "function", foreground: "dcdcaa" },
+    { token: "operatorOverloaded", foreground: "dcdcaa" },
+    { token: "parameter", foreground: "9cdcfe" },
+    { token: "variable", foreground: "9cdcfe" },
+    { token: "property", foreground: "d6cfc4" },
+    { token: "field", foreground: "d6cfc4" },
+    { token: "event", foreground: "d6cfc4" },
+    { token: "enumMember", foreground: "d6cfc4" },
+    { token: "constant", foreground: "d6cfc4" },
+    { token: "label", foreground: "d6cfc4" },
+    { token: "macro", foreground: "beb7ff" },
+    { token: "modifier", foreground: "569cd6" },
+    { token: "controlKeyword", foreground: "d8a0df" },
+    { token: "operator", foreground: "d4d4d4" },
+    { token: "punctuation", foreground: "d4d4d4" },
+    { token: "stringVerbatim", foreground: "d69d85" },
+    { token: "stringEscapeCharacter", foreground: "ffd68f" },
+    { token: "regexp", foreground: "d69d85" },
+    { token: "excludedCode", foreground: "7f7f7f" },
+    { token: "preprocessorText", foreground: "d6cfc4" },
+    { token: "xmlDocCommentDelimiter", foreground: "6a9955" },
+    { token: "xmlDocCommentName", foreground: "808080" },
+    { token: "xmlDocCommentAttributeName", foreground: "808080" },
+    { token: "xmlDocCommentAttributeQuotes", foreground: "808080" },
+    { token: "xmlDocCommentAttributeValue", foreground: "6a9955" },
+    { token: "xmlDocCommentText", foreground: "6a9955" },
+    { token: "xmlDocCommentEntityReference", foreground: "6a9955" },
     { token: "delimiter", foreground: "9a9186" },
     { token: "tag", foreground: "e5a05a" },
     { token: "metatag", foreground: "9a9186" },
@@ -65,11 +106,33 @@ monaco.editor.defineTheme("forge-light", {
   base: "vs",
   inherit: true,
   rules: [
-    { token: "comment", foreground: "6f7a5e", fontStyle: "italic" },
-    { token: "keyword", foreground: "8a3fa0" },
-    { token: "type", foreground: "9a6a00" },
-    { token: "string", foreground: "4f7a2e" },
-    { token: "number", foreground: "a85a16" },
+    // Visual Studio Light-like syntax + semantic colours.
+    { token: "comment", foreground: "008000" },
+    { token: "keyword", foreground: "0000ff" },
+    { token: "type", foreground: "2b91af" },
+    { token: "string", foreground: "a31515" },
+    { token: "number", foreground: "098658" },
+    { token: "class", foreground: "2b91af" },
+    { token: "recordClass", foreground: "2b91af" },
+    { token: "delegate", foreground: "2b91af" },
+    { token: "struct", foreground: "2b91af" },
+    { token: "recordStruct", foreground: "2b91af" },
+    { token: "interface", foreground: "2b91af" },
+    { token: "enum", foreground: "2b91af" },
+    { token: "typeParameter", foreground: "2b91af" },
+    { token: "method", foreground: "74531f" },
+    { token: "extensionMethod", foreground: "74531f" },
+    { token: "function", foreground: "74531f" },
+    { token: "parameter", foreground: "1f377f" },
+    { token: "variable", foreground: "1f377f" },
+    { token: "controlKeyword", foreground: "8f08c4" },
+    { token: "modifier", foreground: "0000ff" },
+    { token: "stringVerbatim", foreground: "a31515" },
+    { token: "stringEscapeCharacter", foreground: "b776fb" },
+    { token: "excludedCode", foreground: "808080" },
+    { token: "xmlDocCommentDelimiter", foreground: "808080" },
+    { token: "xmlDocCommentName", foreground: "808080" },
+    { token: "xmlDocCommentText", foreground: "008000" },
     { token: "tag", foreground: "9a4a10" },
     { token: "attribute.name", foreground: "2f5f8a" },
     { token: "attribute.value", foreground: "4f7a2e" },
@@ -131,6 +194,87 @@ export function xtermTheme(t: ThemeName) {
       };
 }
 
+/** Semantic (Roslyn) classification colours, Visual Studio-like. Applied to
+ * `sem-<type>` decorations (see lsp.ts). Types not listed keep the syntax
+ * colour underneath. */
+const SEMANTIC: Record<ThemeName, Record<string, string>> = {
+  dark: {
+    namespace: "#d6cfc4",
+    type: "#4ec9b0",
+    class: "#4ec9b0",
+    recordClass: "#4ec9b0",
+    delegate: "#4ec9b0",
+    module: "#4ec9b0",
+    struct: "#86c691",
+    recordStruct: "#86c691",
+    interface: "#b8d7a3",
+    enum: "#b8d7a3",
+    typeParameter: "#b8d7a3",
+    method: "#dcdcaa",
+    extensionMethod: "#dcdcaa",
+    function: "#dcdcaa",
+    operatorOverloaded: "#dcdcaa",
+    parameter: "#9cdcfe",
+    variable: "#9cdcfe",
+    property: "#d6cfc4",
+    field: "#d6cfc4",
+    event: "#d6cfc4",
+    enumMember: "#d6cfc4",
+    constant: "#d6cfc4",
+    label: "#d6cfc4",
+    macro: "#beb7ff",
+    controlKeyword: "#d8a0df",
+    stringEscapeCharacter: "#ffd68f",
+    excludedCode: "#7f7f7f",
+    preprocessorText: "#d6cfc4",
+    xmlDocCommentDelimiter: "#6a9955",
+    xmlDocCommentName: "#808080",
+    xmlDocCommentAttributeName: "#808080",
+    xmlDocCommentAttributeQuotes: "#808080",
+    xmlDocCommentAttributeValue: "#6a9955",
+    xmlDocCommentText: "#6a9955",
+    xmlDocCommentEntityReference: "#6a9955",
+    regexGrouping: "#ce9178",
+    regexCharacterClass: "#d16969",
+    regexQuantifier: "#d7ba7d",
+    regexAnchor: "#d16969",
+    jsonPropertyName: "#6cb6f0",
+  },
+  light: {
+    type: "#2b91af",
+    class: "#2b91af",
+    recordClass: "#2b91af",
+    delegate: "#2b91af",
+    struct: "#2b91af",
+    recordStruct: "#2b91af",
+    interface: "#2b91af",
+    enum: "#2b91af",
+    typeParameter: "#2b91af",
+    method: "#74531f",
+    extensionMethod: "#74531f",
+    function: "#74531f",
+    parameter: "#1f377f",
+    variable: "#1f377f",
+    controlKeyword: "#8f08c4",
+    stringEscapeCharacter: "#b776fb",
+    excludedCode: "#808080",
+    xmlDocCommentDelimiter: "#808080",
+    xmlDocCommentName: "#808080",
+    xmlDocCommentAttributeName: "#808080",
+    xmlDocCommentText: "#008000",
+    jsonPropertyName: "#2f5f8a",
+  },
+};
+
+let semanticStyle: HTMLStyleElement | undefined;
+function applySemanticCss(t: ThemeName) {
+  semanticStyle ??= document.head.appendChild(document.createElement("style"));
+  semanticStyle.textContent =
+    Object.entries(SEMANTIC[t])
+      .map(([type, colour]) => `.monaco-editor .sem-${type} { color: ${colour}; }`)
+      .join("\n") + "\n.monaco-editor .sem-deprecated { text-decoration: line-through; }";
+}
+
 const listeners = new Set<(t: ThemeName) => void>();
 export const onThemeChange = (f: (t: ThemeName) => void) => listeners.add(f);
 
@@ -139,6 +283,7 @@ export function applyTheme(t: ThemeName) {
   localStorage.setItem(STORAGE_KEY, t);
   document.documentElement.dataset.theme = t;
   monaco.editor.setTheme(t === "dark" ? "forge-dark" : "forge-light");
+  applySemanticCss(t);
   listeners.forEach((f) => f(t));
 }
 

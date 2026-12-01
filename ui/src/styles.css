@@ -63,6 +63,7 @@ body {
   flex-direction: column;
 }
 #topbar,
+#infobar,
 #statusbar {
   flex: 0 0 auto;
 }
@@ -890,4 +891,42 @@ select.config {
 }
 .claude-hint b {
   color: var(--fg);
+}
+
+/* Info bar (consent prompts) under the top bar. */
+.infobar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 12px;
+  background: #2a2117;
+  border-bottom: 1px solid #4a3a24;
+  color: var(--fg);
+  line-height: 1.5;
+}
+[data-theme="light"] .infobar {
+  background: #f6ead2;
+  border-bottom-color: #e3cfa5;
+}
+.infobar > .ic {
+  color: var(--accent);
+}
+.infobar-text {
+  flex: 1;
+  min-width: 0;
+}
+.mono-select {
+  user-select: text;
+  color: var(--fg-muted);
+}
+.status-item.lsp-ready {
+  color: var(--ok);
+}
+.status-item.lsp-needsConsent,
+.status-item.lsp-off {
+  cursor: pointer;
+}
+.status-item.lsp-error {
+  color: var(--err);
+  cursor: pointer;
 }

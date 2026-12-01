@@ -47,6 +47,29 @@ struct Watch {
     reconcile: Option<ReconcileTask>,
 }
 
+impl DocState {
+    /// (uri, language id, version, text) of open documents whose language
+    /// matches `f`: used to `didOpen` them once a language server is ready.
+    pub fn snapshot_for(&self, f: impl Fn(&str) -> bool) -> Vec<(String, String, i32, String)> {
+        let Ok(inner) = self.inner.lock() else {
+            return vec![];
+        };
+        inner
+            .docs
+            .values()
+            .filter(|d| f(d.language_id()))
+            .map(|d| {
+                (
+                    forge_core::lsp::path_to_uri(d.path()),
+                    d.language_id().to_string(),
+                    d.version(),
+                    d.text(),
+                )
+            })
+            .collect()
+    }
+}
+
 impl Drop for Watch {
     fn drop(&mut self) {
         if let Some(t) = self.reconcile.take() {
@@ -96,6 +119,8 @@ impl From<&TextEdit> for EditDto {
 #[serde(rename_all = "camelCase")]
 pub struct DocDto {
     id: u32,
+    /// LSP `file:` URI of the document.
+    uri: String,
     path: String,
     text: String,
     version: i32,
@@ -202,7 +227,11 @@ fn with_doc<T>(
 // -------------------------------------------------------------- commands
 
 #[tauri::command]
-pub fn doc_open(state: State<'_, DocState>, path: String) -> Result<DocDto, String> {
+pub fn doc_open(
+    app: AppHandle,
+    state: State<'_, DocState>,
+    path: String,
+) -> Result<DocDto, String> {
     let path = normalize_path(Path::new(&path));
     let mut inner = state.inner.lock().map_err(err)?;
     let id = match inner.by_path.get(&path) {
@@ -214,12 +243,15 @@ pub fn doc_open(state: State<'_, DocState>, path: String) -> Result<DocDto, Stri
             inner.docs.insert(id, doc);
             inner.by_path.insert(path.clone(), id);
             inner.reconciler.lock().map_err(err)?.track(&path);
+            let d = &inner.docs[&id];
+            crate::lsp::on_open(&app, d.path(), d.language_id(), d.version(), &d.text());
             id
         }
     };
     let d = &inner.docs[&id];
     Ok(DocDto {
         id,
+        uri: forge_core::lsp::path_to_uri(d.path()),
         path: d.path().display().to_string(),
         text: d.text(),
         version: d.version(),
@@ -244,6 +276,7 @@ pub fn doc_open(state: State<'_, DocState>, path: String) -> Result<DocDto, Stri
 /// must resync with `doc_set_text`.
 #[tauri::command]
 pub fn doc_edit(
+    app: AppHandle,
     state: State<'_, DocState>,
     id: u32,
     edits: Vec<EditDto>,
@@ -252,6 +285,7 @@ pub fn doc_edit(
     with_doc(&state, id, |d| {
         let edits: Vec<TextEdit> = edits.iter().map(Into::into).collect();
         d.apply_edits(&edits).map_err(err)?;
+        crate::lsp::on_change(&app, d.path(), d.language_id(), d.version(), &edits);
         if d.len_utf16() != expected_len {
             return Err(format!(
                 "desync: core {} vs editor {expected_len}",
@@ -264,7 +298,12 @@ pub fn doc_edit(
 
 /// Replace the whole buffer (drift recovery).
 #[tauri::command]
-pub fn doc_set_text(state: State<'_, DocState>, id: u32, text: String) -> Result<i32, String> {
+pub fn doc_set_text(
+    app: AppHandle,
+    state: State<'_, DocState>,
+    id: u32,
+    text: String,
+) -> Result<i32, String> {
     with_doc(&state, id, |d| {
         let end = d.char_to_position(usize::MAX);
         let edit = TextEdit {
@@ -275,17 +314,21 @@ pub fn doc_set_text(state: State<'_, DocState>, id: u32, text: String) -> Result
             text,
         };
         d.apply_edits(&[edit]).map_err(err)?;
+        crate::lsp::on_change_full(&app, d.path(), d.language_id(), d.version(), &d.text());
         Ok(d.version())
     })
 }
 
 #[tauri::command]
-pub fn doc_save(state: State<'_, DocState>, id: u32) -> Result<SaveResult, String> {
+pub fn doc_save(app: AppHandle, state: State<'_, DocState>, id: u32) -> Result<SaveResult, String> {
     with_doc(&state, id, |d| match d.save() {
-        Ok(()) => Ok(SaveResult {
-            saved: true,
-            conflict: false,
-            version: d.version(),
+        Ok(()) => Ok({
+            crate::lsp::on_save(&app, d.path(), d.language_id());
+            SaveResult {
+                saved: true,
+                conflict: false,
+                version: d.version(),
+            }
         }),
         Err(DocError::DiskChanged(_)) => Ok(SaveResult {
             saved: false,
@@ -297,12 +340,13 @@ pub fn doc_save(state: State<'_, DocState>, id: u32) -> Result<SaveResult, Strin
 }
 
 #[tauri::command]
-pub fn doc_close(state: State<'_, DocState>, id: u32) -> Result<(), String> {
+pub fn doc_close(app: AppHandle, state: State<'_, DocState>, id: u32) -> Result<(), String> {
     let mut inner = state.inner.lock().map_err(err)?;
     if let Some(d) = inner.docs.remove(&id) {
         let p = d.path().to_path_buf();
         inner.by_path.remove(&p);
         inner.reconciler.lock().map_err(err)?.untrack(&p);
+        crate::lsp::on_close(&app, &p, d.language_id());
     }
     Ok(())
 }
@@ -320,10 +364,15 @@ pub fn doc_disk_text(state: State<'_, DocState>, id: u32) -> Result<String, Stri
 
 /// Conflict resolution: discard the buffer and load disk.
 #[tauri::command]
-pub fn doc_accept_disk(state: State<'_, DocState>, id: u32) -> Result<ReloadResult, String> {
+pub fn doc_accept_disk(
+    app: AppHandle,
+    state: State<'_, DocState>,
+    id: u32,
+) -> Result<ReloadResult, String> {
     with_doc(&state, id, |d| {
         let old = d.text();
         d.accept_disk().map_err(err)?;
+        crate::lsp::on_change_full(&app, d.path(), d.language_id(), d.version(), &d.text());
         let edits = line_diff_edits(&old, &d.text())
             .iter()
             .map(Into::into)
@@ -377,12 +426,17 @@ fn event_loop(app: AppHandle, inner: Arc<Mutex<Inner>>, rx: Receiver<FsEvent>) {
             Err(RecvTimeoutError::Timeout) => continue,
             Err(RecvTimeoutError::Disconnected) => return,
         };
-        let paths: Vec<PathBuf> = match ev {
-            FsEvent::Created(p) | FsEvent::Modified(p) | FsEvent::Removed(p) => vec![p],
-            FsEvent::Renamed { from, to } => vec![from, to],
+        use forge_core::lsp::FileChangeKind as K;
+        let changes: Vec<(PathBuf, K)> = match ev {
+            FsEvent::Created(p) => vec![(p, K::Created)],
+            FsEvent::Modified(p) => vec![(p, K::Changed)],
+            FsEvent::Removed(p) => vec![(p, K::Deleted)],
+            FsEvent::Renamed { from, to } => vec![(from, K::Deleted), (to, K::Created)],
         };
+        crate::lsp::on_fs_change(&app, &changes);
+        let paths: Vec<PathBuf> = changes.into_iter().map(|(p, _)| p).collect();
         for p in &paths {
-            if let Some(change) = check_open_doc(&inner, p) {
+            if let Some(change) = check_open_doc(&app, &inner, p) {
                 let _ = app.emit("doc-external", change);
             }
         }
@@ -395,7 +449,11 @@ fn event_loop(app: AppHandle, inner: Arc<Mutex<Inner>>, rx: Receiver<FsEvent>) {
     }
 }
 
-fn check_open_doc(inner: &Arc<Mutex<Inner>>, path: &Path) -> Option<ExternalChange> {
+fn check_open_doc(
+    app: &AppHandle,
+    inner: &Arc<Mutex<Inner>>,
+    path: &Path,
+) -> Option<ExternalChange> {
     let mut inner = inner.lock().ok()?;
     let id = *inner.by_path.get(&normalize_path(path))?;
     let d = inner.docs.get_mut(&id)?;
@@ -406,7 +464,10 @@ fn check_open_doc(inner: &Arc<Mutex<Inner>>, path: &Path) -> Option<ExternalChan
         DiskChange::Unchanged if was_deleted => ("restored", vec![]),
         DiskChange::Unchanged => return None,
         DiskChange::Reloaded { .. } => (
-            "reloaded",
+            {
+                crate::lsp::on_change_full(app, d.path(), d.language_id(), d.version(), &d.text());
+                "reloaded"
+            },
             line_diff_edits(&old, &d.text())
                 .iter()
                 .map(Into::into)

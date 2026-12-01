@@ -42,6 +42,8 @@ export interface EditDto {
 }
 export interface DocDto {
   id: number;
+  /** LSP file: URI. */
+  uri: string;
   path: string;
   text: string;
   version: number;

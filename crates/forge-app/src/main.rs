@@ -3,6 +3,7 @@
 
 mod buildrun;
 mod docs;
+mod lsp;
 mod perf;
 mod terminal;
 mod workspace;
@@ -26,6 +27,7 @@ fn main() {
         .manage(docs::DocState::default())
         .manage(buildrun::ProcState::default())
         .manage(terminal::TermState::default())
+        .manage(lsp::LspState::default())
         .setup(|app| {
             perf::start_watchdog(app.handle());
             workspace::prewarm_toolchain();
@@ -56,6 +58,10 @@ fn main() {
             terminal::term_resize,
             terminal::term_detach,
             terminal::term_close,
+            lsp::lsp_status,
+            lsp::lsp_consent,
+            lsp::lsp_request,
+            lsp::lsp_log,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Forge");

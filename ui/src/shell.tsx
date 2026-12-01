@@ -5,6 +5,7 @@ import { activeInfo } from "./documents";
 import { configuration, running, setConfiguration, startBuild, startRun, startupProject, stop } from "./buildui";
 import { claudeState } from "./terminal";
 import { toggleTheme } from "./theme";
+import { lspConsent, lspStatus, setLspStatus } from "./lsp";
 import { Icon, type IconName } from "./icon";
 
 const base = (p: string | null | undefined) => (p ? (p.split(/[\\/]/).pop() ?? p) : "");
@@ -142,9 +143,7 @@ export function StatusBar(props: { workspace: Accessor<Workspace | undefined> })
             <Icon name="loader" class="spin" /> {running()!.kind === "build" ? "Building…" : "Running…"}
           </span>
         </Show>
-        <span class="status-item" title="Language service">
-          {activeInfo()?.languageId === "csharp" ? "csharp: syntax only (IntelliSense: SLICE-05)" : ""}
-        </span>
+        <LspStatusItem />
         <Show when={activeInfo()}>
           {(a) => (
             <>
@@ -163,5 +162,53 @@ export function StatusBar(props: { workspace: Accessor<Workspace | undefined> })
         </span>
       </div>
     </div>
+  );
+}
+
+const LSP_LABEL: Record<string, string> = {
+  off: "IntelliSense off",
+  needsConsent: "IntelliSense: needs your OK",
+  installing: "IntelliSense: downloading…",
+  restoring: "IntelliSense: restoring…",
+  starting: "IntelliSense: starting…",
+  loading: "IntelliSense: loading projects…",
+  ready: "IntelliSense ready",
+  error: "IntelliSense error",
+};
+
+function LspStatusItem() {
+  const s = () => lspStatus();
+  const busy = () => ["installing", "restoring", "starting", "loading"].includes(s().state);
+  const reopen = () => {
+    if (s().state === "off" || s().state === "error") setLspStatus({ ...s(), state: "needsConsent" });
+  };
+  return (
+    <span class={`status-item lsp-${s().state}`} title={s().message} onClick={reopen}>
+      <Show when={busy()}>
+        <Icon name="loader" class="spin" />{" "}
+      </Show>
+      {LSP_LABEL[s().state] ?? s().state}
+    </span>
+  );
+}
+
+/** Licence consent for the Roslyn language server (D4): shown once, before
+ * anything is downloaded. */
+export function LspConsentBar() {
+  return (
+    <Show when={lspStatus().state === "needsConsent"}>
+      <div class="infobar">
+        <Icon name="sparkles" />
+        <div class="infobar-text">
+          <b>Enable C# IntelliSense?</b> Forge uses Microsoft's Roslyn language server ({lspStatus().server} {lspStatus().version}, MIT
+          licence), downloaded once from nuget.org (about 65 MB) into Forge's app data and run with telemetry off. Licence:{" "}
+          <span class="mono-select">https://www.nuget.org/packages/roslyn-language-server/{lspStatus().version}/license</span>
+        </div>
+        <button class="primary" onClick={() => void lspConsent(true)}>
+          Accept and enable
+        </button>
+        <button onClick={() => void lspConsent(false)}>Not now</button>
+      </div>
+    </Show>
   );
 }

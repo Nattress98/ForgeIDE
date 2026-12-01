@@ -6,6 +6,10 @@ import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { monaco } from "./monaco";
 import "./json";
+// @ts-expect-error internal Monaco module (debug probe for e2e tests only)
+import { StandaloneServices } from "monaco-esm/editor/standalone/browser/standaloneServices.js";
+// @ts-expect-error internal Monaco module (debug probe for e2e tests only)
+import { IStandaloneThemeService } from "monaco-esm/editor/standalone/common/standaloneTheme.js";
 import { mark, maybeRunMeasurement, reportReady } from "./perf";
 import { activeInfo, documentComponents, documentTabs, documentsTestApi, initDocuments, openDocument } from "./documents";
 import { Explorer } from "./explorer";
@@ -23,7 +27,8 @@ import {
   stop,
 } from "./buildui";
 import { claudePanel, setTerminalWorkspace, shellPanel } from "./terminal";
-import { ActivityBar, StatusBar, TopBar, type ShellActions } from "./shell";
+import { ActivityBar, LspConsentBar, StatusBar, TopBar, type ShellActions } from "./shell";
+import { initLsp, lspConsent, lspDebug, lspStatus } from "./lsp";
 import { applyTheme, editorOptions, theme } from "./theme";
 import { Icon } from "./icon";
 import "./styles.css";
@@ -186,6 +191,7 @@ const actions: ShellActions = {
 };
 
 render(() => <TopBar workspace={workspace} status={status} actions={actions} />, document.getElementById("topbar")!);
+render(() => <LspConsentBar />, document.getElementById("infobar")!);
 render(() => <ActivityBar active={activePanel} actions={actions} />, document.getElementById("activity")!);
 render(() => <StatusBar workspace={workspace} />, document.getElementById("statusbar")!);
 
@@ -214,6 +220,7 @@ api = createDockview(document.getElementById("dock")!, {
   createTabComponent: (options) => documentTabs[options.name as keyof typeof documentTabs]?.(),
 });
 initDocuments(api);
+initLsp();
 setPanelActivator((id) => api.getPanel(id)?.api.setActive());
 api.onDidActivePanelChange((e) => e.panel && PANELS[e.panel.id] && setActivePanel(e.panel.id));
 
@@ -249,7 +256,30 @@ window.addEventListener("keydown", (e) => {
   }
 });
 
-// End-to-end test hooks (ui/tests/smoke.mjs drives these over CDP).
+/** Debug probe: colour the current theme assigns to semantic token types. */
+function themeProbe(types: string[]) {
+  const th = StandaloneServices.get(IStandaloneThemeService).getColorTheme();
+  const map = th.tokenTheme.getColorMap();
+  return {
+    theme: th.themeName,
+    out: types.map((t) => {
+      const s = th.getTokenStyleMetadata(t, [], "csharp");
+      return t + "=" + (s?.foreground ? `${s.foreground}:${String(map[s.foreground])}` : "none");
+    }),
+    mtk: [...document.styleSheets]
+      .flatMap((sh) => {
+        try {
+          return [...sh.cssRules].map((r) => r.cssText);
+        } catch {
+          return [];
+        }
+      })
+      .filter((c) => /^\.mtk(4[0-9]|[0-9]|1[0-9]) /.test(c))
+      .slice(0, 50),
+  };
+}
+
+// End-to-end test hooks (ui/tests/*.mjs drive these over CDP).
 Object.assign(window, {
   __forgeTest: {
     openWorkspace: loadWorkspace,
@@ -257,5 +287,13 @@ Object.assign(window, {
     docs: documentsTestApi,
     build: buildTestApi,
     tokenize: (text: string, lang: string) => monaco.editor.tokenize(text, lang),
+    lspStatus: () => lspStatus(),
+    lspConsent: (accept: boolean) => lspConsent(accept),
+    lspDebug: () => ({ ...lspDebug }),
+    themeProbe,
+    markers: (owner: string) =>
+      monaco.editor
+        .getModelMarkers({ owner })
+        .map((m) => ({ code: m.code, message: m.message, resource: m.resource.fsPath, line: m.startLineNumber })),
   },
 });

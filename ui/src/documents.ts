@@ -30,6 +30,8 @@ export const [activeInfo, setActiveInfo] = createSignal<ActiveInfo | null>(null)
 interface OpenDoc {
   id: number;
   path: string;
+  /** LSP `file:` URI as formatted by the core. */
+  uri: string;
   name: string;
   model: monaco.editor.ITextModel;
   dirty: boolean;
@@ -67,6 +69,7 @@ function applyExternal(doc: OpenDoc, edits: EditDto[]) {
   } finally {
     doc.suppress = false;
   }
+  changeListeners.forEach((f) => f(doc.model));
 }
 
 function update(doc: OpenDoc) {
@@ -92,6 +95,7 @@ function onUserEdit(doc: OpenDoc, e: monaco.editor.IModelContentChangedEvent) {
     text: c.text,
   }));
   const len = doc.model.getValueLength();
+  changeListeners.forEach((f) => f(doc.model));
   enqueue(doc, () => ipc.docEdit(doc.id, edits, len)).catch((err) => {
     console.warn(`doc ${doc.id} resync after: ${err}`);
     return enqueue(doc, () => ipc.docSetText(doc.id, doc.model.getValue()));
@@ -341,6 +345,18 @@ export const documentsTestApi = {
   save: (path: string) => saveDocument(documentsTestApi.find(path)!),
   keepLocal: (path: string) => keepLocal(documentsTestApi.find(path)!),
   reload: (path: string) => reloadFromDisk(documentsTestApi.find(path)!),
+  /** Put the cursor somewhere and optionally run an editor action. */
+  at: (path: string, line: number, column: number, action?: string) => {
+    const d = documentsTestApi.find(path);
+    const ed = d && [...d.editors][0];
+    if (!ed) return false;
+    ed.setPosition({ lineNumber: line, column });
+    ed.revealPositionInCenter({ lineNumber: line, column });
+    ed.focus();
+    if (action) ed.trigger("test", action, {});
+    return true;
+  },
+  uri: (path: string) => documentsTestApi.find(path)?.uri,
   markers: (path: string) =>
     monaco.editor.getModelMarkers({ owner: "msbuild", resource: documentsTestApi.find(path)!.model.uri }).length,
 };
@@ -407,6 +423,57 @@ function applyMarkers(doc: OpenDoc) {
   }
 }
 
+/** Open a document in the core and create its Monaco model (keyed by the
+ * file URI, so cross-file navigation and rename can resolve it) without
+ * necessarily showing a panel. */
+export async function ensureDoc(path: string): Promise<OpenDoc> {
+  const known = byPath.get(path) ?? byPath.get(normPath(path));
+  if (known !== undefined && docs.has(known)) return docs.get(known)!;
+  const d = await ipc.docOpen(path);
+  const existing = docs.get(d.id);
+  if (existing) return existing;
+  const uri = monaco.Uri.file(d.path);
+  const model = monaco.editor.getModel(uri) ?? monaco.editor.createModel(d.text, d.languageId, uri);
+  model.setEOL(monaco.editor.EndOfLineSequence.LF);
+  const doc: OpenDoc = {
+    id: d.id,
+    path: d.path,
+    uri: d.uri,
+    name: baseName(d.path),
+    model,
+    dirty: d.dirty,
+    deleted: d.deleted,
+    conflict: false,
+    queue: Promise.resolve(),
+    suppress: false,
+    refresh: new Set(),
+    editors: new Set(),
+    encoding: d.encoding,
+    lineEnding: d.lineEnding,
+  };
+  model.onDidChangeContent((e) => onUserEdit(doc, e));
+  docs.set(d.id, doc);
+  byPath.set(path, d.id);
+  byPath.set(d.path, d.id);
+  byPath.set(normPath(d.path), d.id);
+  applyMarkers(doc);
+  changeListeners.forEach((f) => f(doc.model));
+  return doc;
+}
+
+// ----------------------------------------------- hooks for language features
+
+const changeListeners = new Set<(model: monaco.editor.ITextModel) => void>();
+/** Called after any document's content changes (user or disk) or opens. */
+export const onDocumentChanged = (f: (model: monaco.editor.ITextModel) => void) => changeListeners.add(f);
+
+const byModel = (m: monaco.editor.ITextModel) => [...docs.values()].find((d) => d.model === m);
+/** LSP `file:` URI for a model (as the core reported it), if it's a document. */
+export const lspUriOf = (m: monaco.editor.ITextModel) => byModel(m)?.uri;
+/** Resolves once all of the model's pending edits have reached the core (and
+ * therefore the language server), so requests see the current text. */
+export const flushModel = (m: monaco.editor.ITextModel) => byModel(m)?.queue ?? Promise.resolve();
+
 export async function openDocument(path: string, at?: Reveal): Promise<void> {
   const existing = byPath.get(path) ?? byPath.get(path.replace(/\//g, "\\"));
   if (existing !== undefined && dock.getPanel(panelId(existing))) {
@@ -414,33 +481,7 @@ export async function openDocument(path: string, at?: Reveal): Promise<void> {
     reveal(docs.get(existing)!, at);
     return;
   }
-  const d = await ipc.docOpen(path);
-  let doc = docs.get(d.id);
-  if (!doc) {
-    const model = monaco.editor.createModel(d.text, d.languageId);
-    model.setEOL(monaco.editor.EndOfLineSequence.LF);
-    doc = {
-      id: d.id,
-      path: d.path,
-      name: baseName(d.path),
-      model,
-      dirty: d.dirty,
-      deleted: d.deleted,
-      conflict: false,
-      queue: Promise.resolve(),
-      suppress: false,
-      refresh: new Set(),
-      editors: new Set(),
-      encoding: d.encoding,
-      lineEnding: d.lineEnding,
-    };
-    const created = doc;
-    model.onDidChangeContent((e) => onUserEdit(created, e));
-    docs.set(d.id, doc);
-    byPath.set(path, d.id);
-    byPath.set(d.path, d.id);
-    applyMarkers(doc);
-  }
+  const doc = await ensureDoc(path);
   // Open in the editor area: next to other documents or the start page, or to
   // the right of the Solution Explorer if the editor area is empty.
   const anchor = dock.panels.find((p) => p.id.startsWith("doc:") || p.id === "welcome");

@@ -150,6 +150,24 @@ fn solution_nodes(nodes: &[SolutionNode], tc: &Toolchain) -> Vec<TreeNode> {
         .collect()
 }
 
+/// Existing C#/VB project files in the tree (for `project/open` without a solution).
+fn collect_projects(n: &TreeNode, out: &mut Vec<PathBuf>) {
+    if n.kind == "project"
+        && !n.missing
+        && let Some(p) = &n.path
+    {
+        let p = PathBuf::from(p);
+        if p.extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case("csproj") || e.eq_ignore_ascii_case("vbproj"))
+        {
+            out.push(p);
+        }
+    }
+    for c in &n.children {
+        collect_projects(c, out);
+    }
+}
+
 fn file_stem(p: &Path) -> String {
     p.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
@@ -241,6 +259,9 @@ pub async fn open_workspace(
     .await
     .map_err(|e| e.to_string())??;
     docs::watch_root(&app, &state, &root)?;
+    let mut projects = Vec::new();
+    collect_projects(&tree, &mut projects);
+    crate::lsp::workspace_opened(&app, &root, solution.clone(), projects);
     Ok(WorkspaceDto {
         root: root.display().to_string(),
         solution: solution.map(|s| s.display().to_string()),
