@@ -62,6 +62,8 @@ fn main() {
             buildrun::launch_profiles,
             terminal::term_open_shell,
             terminal::claude_open,
+            terminal::headroom_status,
+            terminal::headroom_stats,
             terminal::term_write,
             terminal::term_resize,
             terminal::term_detach,

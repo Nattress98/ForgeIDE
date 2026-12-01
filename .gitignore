@@ -24,6 +24,12 @@ Thumbs.db
 .claude/settings.local.json
 .claude/worktrees/
 
+# Headroom (token-compression proxy) sidecar files
+.headroom_wrap_marker.json
+.headroom_wrap_owners.json
+.headroom_*.lock
+.headroom_*.lock.*
+
 # Tauri generated schemas
 crates/forge-app/gen/
 

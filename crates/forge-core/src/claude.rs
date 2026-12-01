@@ -133,6 +133,123 @@ pub fn claude_version(claude: &Path) -> io::Result<String> {
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 
+// ----------------------------------------------------------------- headroom
+
+/// Locate the optional `headroom` CLI: `PATH`, `~/.local/bin` (uv tool), then
+/// the pipx venv.
+pub fn find_headroom() -> Option<PathBuf> {
+    if let Some(p) = term::find_on_path("headroom") {
+        return Some(p);
+    }
+    let home = PathBuf::from(std::env::var_os(if cfg!(windows) {
+        "USERPROFILE"
+    } else {
+        "HOME"
+    })?);
+    let name = if cfg!(windows) {
+        "headroom.exe"
+    } else {
+        "headroom"
+    };
+    let bin = if cfg!(windows) { "Scripts" } else { "bin" };
+    [
+        home.join(".local").join("bin").join(name),
+        home.join(".local")
+            .join("pipx")
+            .join("venvs")
+            .join("headroom-ai")
+            .join(bin)
+            .join(name),
+    ]
+    .into_iter()
+    .find(|p| p.is_file())
+}
+
+/// Run `headroom --version` and return its trimmed output.
+pub fn headroom_version(headroom: &Path) -> io::Result<String> {
+    let mut cmd = std::process::Command::new(headroom);
+    cmd.arg("--version").stdin(std::process::Stdio::null());
+    let out = crate::proc_tree::no_window(&mut cmd).output()?;
+    Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
+}
+
+/// A free loopback port (bind port 0, read it, release it).
+pub fn free_loopback_port() -> io::Result<u16> {
+    Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
+        .local_addr()?
+        .port())
+}
+
+/// `wrap claude --port <port> -- <claude args>` (arguments after the
+/// `headroom` program). Never adds permission-skipping flags.
+pub fn headroom_wrap_args(port: u16, claude_args: Vec<String>) -> Vec<String> {
+    let mut a = vec![
+        "wrap".to_string(),
+        "claude".to_string(),
+        "--port".to_string(),
+        port.to_string(),
+        "--".to_string(),
+    ];
+    a.extend(claude_args);
+    a
+}
+
+/// Environment for the wrapped child: Headroom's telemetry stays off.
+pub fn headroom_env() -> Vec<(String, String)> {
+    vec![
+        ("HEADROOM_TELEMETRY".into(), "off".into()),
+        ("HEADROOM_BEACON".into(), "off".into()),
+    ]
+}
+
+/// Savings reported by the Headroom proxy's `/stats`.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct HeadroomStats {
+    /// `tokens.saved`
+    pub tokens_saved: Option<u64>,
+    /// `tokens.savings_percent`
+    pub savings_percent: Option<f64>,
+    /// `cost.total_savings_usd`
+    pub savings_usd: Option<f64>,
+}
+
+/// Extract the stats fields from a `/stats` JSON body, tolerating gaps.
+pub fn parse_headroom_stats(body: &str) -> Option<HeadroomStats> {
+    let v: Value = serde_json::from_str(body).ok()?;
+    Some(HeadroomStats {
+        tokens_saved: v["tokens"]["saved"]
+            .as_u64()
+            .or_else(|| v["tokens"]["saved"].as_f64().map(|f| f as u64)),
+        savings_percent: v["tokens"]["savings_percent"].as_f64(),
+        savings_usd: v["cost"]["total_savings_usd"].as_f64(),
+    })
+}
+
+/// `GET http://127.0.0.1:<port>/stats` (1 s timeouts); `None` if the proxy is
+/// not up or answers something unusable.
+pub fn fetch_headroom_stats(port: u16) -> Option<HeadroomStats> {
+    let t = Duration::from_secs(1);
+    let mut s = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), t).ok()?;
+    s.set_read_timeout(Some(t)).ok()?;
+    s.set_write_timeout(Some(t)).ok()?;
+    write!(
+        s,
+        "GET /stats HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: application/json\r\nConnection: close\r\n\r\n"
+    )
+    .ok()?;
+    let mut resp = Vec::new();
+    let _ = s.read_to_end(&mut resp);
+    let resp = String::from_utf8_lossy(&resp);
+    let (head, body) = resp.split_once("\r\n\r\n")?;
+    if head.split(' ').nth(1)? != "200" {
+        return None;
+    }
+    // Connection: close; tolerate chunked framing by slicing to the JSON object.
+    let start = body.find('{')?;
+    let end = body.rfind('}')?;
+    parse_headroom_stats(body.get(start..=end)?)
+}
+
 // ------------------------------------------------------------------ entropy
 
 fn random_bytes<const N: usize>() -> Result<[u8; N], ClaudeError> {
@@ -614,6 +731,8 @@ pub struct ClaudeLaunch {
     pub cols: u16,
     /// Initial terminal rows.
     pub rows: u16,
+    /// Run through `headroom wrap claude` using this executable and proxy port.
+    pub headroom: Option<(PathBuf, u16)>,
 }
 
 /// Arguments passed to `claude` for `settings_path`.
@@ -649,11 +768,14 @@ impl ClaudeSession {
         let settings_path = write_settings(&launch.state_dir, &token, &settings)?;
         let args = claude_args(&launch.session_id, launch.resume, &settings_path);
 
-        let is_script = launch
-            .claude_path
+        let (exe, args, env) = match &launch.headroom {
+            Some((hr, port)) => (hr, headroom_wrap_args(*port, args), headroom_env()),
+            None => (&launch.claude_path, args, vec![]),
+        };
+        let is_script = exe
             .extension()
             .is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
-        let path = launch.claude_path.to_string_lossy().into_owned();
+        let path = exe.to_string_lossy().into_owned();
         let (program, args) = if is_script {
             let mut a = vec!["/c".to_string(), path];
             a.extend(args);
@@ -661,11 +783,7 @@ impl ClaudeSession {
         } else {
             (path, args)
         };
-        let profile = TerminalProfile::Command {
-            program,
-            args,
-            env: vec![],
-        };
+        let profile = TerminalProfile::Command { program, args, env };
         let id = match manager.spawn(profile, &launch.workspace, launch.cols, launch.rows) {
             Ok(id) => id,
             Err(e) => {
@@ -899,6 +1017,32 @@ mod tests {
         let (t1, t2) = (new_token().unwrap(), new_token().unwrap());
         assert_eq!(t1.len(), 32);
         assert_ne!(t1, t2);
+    }
+
+    #[test]
+    fn headroom_argv_wraps_claude_args() {
+        let inner = claude_args("u-1", false, Path::new("/s/x.json"));
+        let a = headroom_wrap_args(4242, inner.clone());
+        assert_eq!(&a[..5], ["wrap", "claude", "--port", "4242", "--"]);
+        assert_eq!(&a[5..], inner.as_slice());
+        assert!(a.iter().all(|x| !x.contains("dangerously")));
+        let env = headroom_env();
+        assert!(env.contains(&("HEADROOM_TELEMETRY".into(), "off".into())));
+        assert!(env.contains(&("HEADROOM_BEACON".into(), "off".into())));
+        assert_ne!(free_loopback_port().unwrap(), 0);
+    }
+
+    #[test]
+    fn headroom_stats_parse_tolerates_gaps() {
+        let s = parse_headroom_stats(
+            r#"{"tokens":{"saved":1200,"savings_percent":41.5},"cost":{"total_savings_usd":0.07}}"#,
+        )
+        .unwrap();
+        assert_eq!(s.tokens_saved, Some(1200));
+        assert_eq!(s.savings_percent, Some(41.5));
+        assert_eq!(s.savings_usd, Some(0.07));
+        assert_eq!(parse_headroom_stats("{}").unwrap(), HeadroomStats::default());
+        assert!(parse_headroom_stats("nope").is_none());
     }
 
     /// Send a raw HTTP POST and return the status line's code.

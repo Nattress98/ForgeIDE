@@ -13,12 +13,84 @@ import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
 import "@xterm/xterm/css/xterm.css";
 import type { IContentRenderer } from "dockview-core";
-import { createEffect, createRoot, createSignal } from "solid-js";
+import { ask, message } from "@tauri-apps/plugin-dialog";
+import { createEffect, createRoot, createSignal, onCleanup } from "solid-js";
 import { onThemeChange, theme, xtermTheme } from "./theme";
 
 export type ClaudeState = "none" | "starting" | "running" | "awaitingInput" | "exited";
 export const [claudeState, setClaudeState] = createSignal<ClaudeState>("none");
 let claudeSession: number | null = null;
+
+// ---- Headroom (optional token-compression proxy for Claude Code).
+// The toggle is persisted and takes effect the next time a Claude session
+// starts (a running session is never killed by flipping it).
+const HEADROOM_KEY = "forge.headroom";
+export const [headroomEnabled, setHeadroomEnabled] = createSignal(localStorage.getItem(HEADROOM_KEY) === "1");
+/** Proxy port of the running wrapped session, or null. */
+export const [headroomPort, setHeadroomPort] = createSignal<number | null>(null);
+export interface HeadroomStats {
+  tokensSaved: number | null;
+  savingsPercent: number | null;
+  savingsUsd: number | null;
+}
+/** null until the proxy answers /stats. */
+export const [headroomStats, setHeadroomStats] = createSignal<HeadroomStats | null>(null);
+
+const INSTALL_CMD = 'uv tool install --python 3.13 "headroom-ai[all]"';
+
+export async function toggleHeadroom() {
+  if (headroomEnabled()) {
+    localStorage.setItem(HEADROOM_KEY, "0");
+    setHeadroomEnabled(false);
+    if (claudeSession !== null && claudeState() !== "exited") {
+      await message("Headroom is off for the next Claude session. The running session keeps using it until you end it.", { title: "Headroom", kind: "info" });
+    }
+    return;
+  }
+  const st = await invoke<{ installed: boolean; version: string | null }>("headroom_status");
+  if (!st.installed) {
+    await message(
+      `Headroom is not installed.\n\nInstall it with:\n  ${INSTALL_CMD}\nor:\n  pip install "headroom-ai[all]"\n\nThen turn this option on again.`,
+      { title: "Headroom not found", kind: "warning" },
+    );
+    return;
+  }
+  const ok = await ask(
+    "Headroom compresses Claude Code's context through a local proxy.\n\n" +
+      "- It routes Claude traffic through a proxy on this machine that sees your prompts and responses.\n" +
+      "- It writes .claude/settings.local.json and .headroom_* sidecar files in your project (add them to .gitignore).\n" +
+      "- Forge turns Headroom's anonymous telemetry off.\n" +
+      "- Remote Control is disabled while Claude is proxied.\n" +
+      "- Small prompts save little.\n\n" +
+      "Applies the next time a Claude session starts. Enable it?",
+    { title: "Use Headroom (token compression)", kind: "warning", okLabel: "Enable", cancelLabel: "Cancel" },
+  );
+  if (!ok) return;
+  localStorage.setItem(HEADROOM_KEY, "1");
+  setHeadroomEnabled(true);
+  if (claudeSession !== null && claudeState() !== "exited") {
+    await message("Headroom will be used the next time a Claude session starts (End session, then start again).", { title: "Headroom", kind: "info" });
+  }
+}
+
+// Poll the proxy's /stats every 5 s while a wrapped session is up.
+createRoot(() => {
+  createEffect(() => {
+    const port = headroomPort();
+    if (port === null) return setHeadroomStats(null);
+    const poll = async () => {
+      const s = await invoke<HeadroomStats | null>("headroom_stats", { port }).catch(() => null);
+      if (headroomPort() === port) setHeadroomStats(s);
+    };
+    void poll();
+    const t = setInterval(poll, 5000);
+    onCleanup(() => clearInterval(t));
+  });
+  createEffect(() => {
+    const s = claudeState();
+    if (s === "none" || s === "exited") setHeadroomPort(null);
+  });
+});
 
 let workspaceRoot: () => string | undefined = () => undefined;
 export function setTerminalWorkspace(f: () => string | undefined) {
@@ -214,7 +286,7 @@ export function claudePanel(): IContentRenderer {
   };
   let disposeBadge: (() => void) | undefined;
 
-  const open = async () => {
+  const open = async (noHeadroom = false) => {
     if (!term || !ctl) return;
     const root = workspaceRoot();
     if (!root) return;
@@ -222,16 +294,42 @@ export function claudePanel(): IContentRenderer {
     setClaudeState("starting"); // un-hides the host
     void host.offsetWidth; // force layout so the fit below sees the real size
     ctl.sync();
+    const startedAt = Date.now();
+    let wrapped = false;
+    let asked = false;
     const onState = new Channel<{ state: ClaudeState; exitCode: number | null }>();
-    onState.onmessage = (s) => setClaudeState(s.state);
+    onState.onmessage = (s) => {
+      setClaudeState(s.state);
+      // A wrapped session that dies quickly with an error: ask, never fall back silently.
+      if (s.state === "exited" && wrapped && !asked && (s.exitCode ?? 0) !== 0 && Date.now() - startedAt < 10_000) {
+        asked = true;
+        void ask("Headroom failed to start. Launch Claude without Headroom?", {
+          title: "Headroom",
+          kind: "warning",
+          okLabel: "Launch without Headroom",
+          cancelLabel: "Cancel",
+        }).then((yes) => {
+          if (yes) {
+            term?.reset();
+            void open(true);
+          }
+        });
+      }
+    };
     try {
-      const r = await invoke<{ session: number; attachment: number }>("claude_open", {
+      const r = await invoke<{ session: number; attachment: number; headroom: boolean; headroomPort: number | null }>("claude_open", {
         workspace: root,
         cols: t.cols,
         rows: t.rows,
         onData: dataChannel(t),
         onState,
+        headroom: headroomEnabled() && !noHeadroom,
       });
+      wrapped = r.headroom;
+      setHeadroomPort(r.headroom && claudeState() !== "exited" ? r.headroomPort : null);
+      if (headroomEnabled() && !noHeadroom && !r.headroom) {
+        t.write("\r\n\x1b[33mHeadroom was not found; started Claude without it.\x1b[0m\r\n");
+      }
       claudeSession = r.session;
       if (disposed) {
         // Panel went away while the session was starting: detach right away.

@@ -13,7 +13,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use forge_core::claude::{
-    ClaudeLaunch, ClaudeSession, ClaudeState, HookTransport, find_claude, new_session_uuid,
+    ClaudeLaunch, ClaudeSession, ClaudeState, HookTransport, fetch_headroom_stats, find_claude,
+    find_headroom, free_loopback_port, headroom_version, new_session_uuid,
 };
 use forge_core::term::{SessionId, TerminalManager, TerminalProfile, default_shell};
 use serde::Serialize;
@@ -28,6 +29,8 @@ pub struct TermState {
     manager: TerminalManager,
     /// The managed Claude session (at most one per window for now).
     claude: Mutex<Option<ClaudeSession>>,
+    /// Headroom proxy port of the live Claude session, if it is wrapped.
+    headroom_port: Mutex<Option<u16>>,
     /// Attachments: token -> stop flag of its forwarding thread.
     attachments: Mutex<HashMap<u32, Arc<AtomicBool>>>,
     next_token: AtomicU32,
@@ -38,6 +41,9 @@ pub struct TermState {
 pub struct Opened {
     session: u64,
     attachment: u32,
+    /// Whether Claude was launched through Headroom, and its proxy port.
+    headroom: bool,
+    headroom_port: Option<u16>,
 }
 
 /// `Starting` | `Running` | `AwaitingInput` | `Exited`.
@@ -136,6 +142,8 @@ pub fn term_open_shell(
     Ok(Opened {
         session: id.0,
         attachment,
+        headroom: false,
+        headroom_port: None,
     })
 }
 
@@ -149,6 +157,7 @@ pub fn claude_open(
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
     on_state: Channel<StateDto>,
+    headroom: Option<bool>,
 ) -> Result<Opened, String> {
     let mut slot = state.claude.lock().map_err(|e| e.to_string())?;
     // Re-attach if a live session exists.
@@ -157,9 +166,12 @@ pub fn claude_open(
     {
         let _ = on_state.send(s.state().into());
         let attachment = attach(&state, s.terminal_id(), on_data)?;
+        let port = *state.headroom_port.lock().map_err(|e| e.to_string())?;
         return Ok(Opened {
             session: s.terminal_id().0,
             attachment,
+            headroom: port.is_some(),
+            headroom_port: port,
         });
     }
     let claude_path = find_claude().map_err(|e| e.to_string())?;
@@ -168,6 +180,16 @@ pub fn claude_open(
         .app_local_data_dir()
         .map_err(|e| e.to_string())?
         .join("claude");
+    // Headroom is opt-in; if requested but missing, run plain Claude and
+    // report `headroom: false` so the UI can say so.
+    let headroom_launch = match headroom {
+        Some(true) => match find_headroom() {
+            Some(p) => Some((p, free_loopback_port().map_err(|e| e.to_string())?)),
+            None => None,
+        },
+        _ => None,
+    };
+    let port = headroom_launch.as_ref().map(|(_, p)| *p);
     let launch = ClaudeLaunch {
         claude_path,
         workspace: PathBuf::from(workspace),
@@ -177,6 +199,7 @@ pub fn claude_open(
         transport: HookTransport::Http,
         cols: cols.max(2),
         rows: rows.max(2),
+        headroom: headroom_launch,
     };
     let (session, states) =
         ClaudeSession::start(&state.manager, launch).map_err(|e| e.to_string())?;
@@ -189,12 +212,68 @@ pub fn claude_open(
     });
     let id = session.terminal_id();
     *slot = Some(session);
+    *state.headroom_port.lock().map_err(|e| e.to_string())? = port;
     drop(slot);
     let attachment = attach(&state, id, on_data)?;
     Ok(Opened {
         session: id.0,
         attachment,
+        headroom: port.is_some(),
+        headroom_port: port,
     })
+}
+
+#[derive(Serialize)]
+pub struct HeadroomStatus {
+    installed: bool,
+    path: Option<String>,
+    version: Option<String>,
+}
+
+/// Is the optional `headroom` CLI installed (and which version)?
+#[tauri::command]
+pub async fn headroom_status() -> HeadroomStatus {
+    let none = || HeadroomStatus {
+        installed: false,
+        path: None,
+        version: None,
+    };
+    tauri::async_runtime::spawn_blocking(|| match find_headroom() {
+        Some(p) => HeadroomStatus {
+            version: headroom_version(&p).ok().filter(|v| !v.is_empty()),
+            path: Some(p.to_string_lossy().into_owned()),
+            installed: true,
+        },
+        None => HeadroomStatus {
+            installed: false,
+            path: None,
+            version: None,
+        },
+    })
+    .await
+    .unwrap_or_else(|_| none())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeadroomStatsDto {
+    tokens_saved: Option<u64>,
+    savings_percent: Option<f64>,
+    savings_usd: Option<f64>,
+}
+
+/// Savings from the running proxy's `/stats`; `None` while it is not up.
+#[tauri::command]
+pub async fn headroom_stats(port: u16) -> Option<HeadroomStatsDto> {
+    tauri::async_runtime::spawn_blocking(move || fetch_headroom_stats(port))
+        .await
+        .ok()
+        .flatten()
+        .map(|s| HeadroomStatsDto {
+            tokens_saved: s.tokens_saved,
+            savings_percent: s.savings_percent,
+            savings_usd: s.savings_usd,
+        })
 }
 
 /// Keystrokes from xterm.js. Claude input also feeds its interrupt detector.
