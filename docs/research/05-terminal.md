@@ -320,3 +320,24 @@ All planned bundled code is MIT or Apache-2.0, compatible with the brief's secti
 - microsoft/terminal resize issue: https://github.com/microsoft/terminal/issues/16911
 - xterm.js: https://github.com/xtermjs/xterm.js, flow control https://xtermjs.org/docs/guides/flowcontrol/
 - Tauri: https://v2.tauri.app/develop/calling-frontend/, https://v2.tauri.app/concept/inter-process-communication/, https://docs.rs/tauri/latest/tauri/ipc/struct.Channel.html, https://v2.tauri.app/develop/debug/linux-graphics/
+
+---
+
+## Live verification (2026-12-01, lead, Claude Code 2.1.333 on Windows 11)
+
+Run with `cargo run -p forge-core --example claude_probe` in a throwaway temp workspace (never `~/.claude`). Real `claude` launched exactly as Forge does: PTY, `--session-id`, Forge `--settings` with `http` hooks to a token-protected `127.0.0.1` receiver.
+
+| Question | Result |
+|---|---|
+| `http` hooks to `http://127.0.0.1:<port>/hook/<token>` fire? | **Yes.** Received `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop`, `PermissionRequest`. |
+| `--settings` hooks merge with other settings levels? | **Yes.** Claude reported "running UserPromptSubmit hooks… 1/2" / "Ran 2 stop hooks" with a project-level hook also present. |
+| Permission prompt detection | **`PermissionRequest` fires immediately** (0.1 s after the tool request), so Forge goes to AwaitingInput. Verified with `--permission-mode manual`; the prompt was denied with Esc and the file was not written. |
+| `notification_type` | Not observed (`Notification` fires after a delay; the prompt was answered first). Not needed: `PermissionRequest` is the primary signal. |
+| `SessionStart` via `http` | **Never delivered** (the project-level `SessionStart` command hook did run). Startup relies on the quiet-output fallback, which worked (~4–5 s after launch). |
+| After denying a permission | No `Stop` fires; Forge correctly stays AwaitingInput. |
+
+Other findings:
+- **Use `http` hooks, not `command` hooks.** On Windows, Claude Code runs `command` hooks via Git Bash (`bash.exe`). `http` hooks need no shell.
+- **Folder trust:** in a new folder that declares hooks, Claude's trust dialog defaults to **"No, exit"**. Forge must leave that decision to the user in the terminal and never auto-answer it. The probe answers it only for its own scratch folder.
+- **The user's own permission mode is respected.** With the owner's config, the write was "Allowed by auto mode". Forge passes no permission flags, so the user's settings apply unchanged.
+- Killing Claude during fullscreen-renderer start-up makes it fall back to the classic renderer on the next launch (self-healing). Forge should stop sessions gracefully (Ctrl+C twice, then kill after a timeout).

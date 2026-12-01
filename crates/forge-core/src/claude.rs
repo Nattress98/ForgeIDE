@@ -45,6 +45,11 @@ pub const STARTUP_QUIET: Duration = Duration::from_millis(1500);
 pub const TICK: Duration = Duration::from_millis(100);
 
 /// Hook events Forge registers for (names per the Claude Code hooks docs).
+///
+/// Verified live (docs/research/05-terminal.md, "Live verification"): `http`
+/// hooks deliver `UserPromptSubmit`, `PreToolUse`, `PostToolUse`, `Stop` and
+/// `PermissionRequest`. `SessionStart` was never delivered over `http`, so
+/// start-up relies on the [`STARTUP_QUIET`] fallback.
 pub const HOOK_EVENTS: &[&str] = &[
     "SessionStart",
     "UserPromptSubmit",
@@ -695,9 +700,22 @@ impl ClaudeSession {
         self.terminal.write(bytes)
     }
 
-    /// Kill Claude and its process tree.
+    /// Kill Claude and its process tree immediately. Prefer [`Self::stop`].
     pub fn kill(&self) {
         self.terminal.kill();
+    }
+
+    /// Stop Claude gracefully: Ctrl+C twice (Claude's own exit gesture), then
+    /// kill the tree if it hasn't exited within `timeout`. Killing Claude
+    /// mid-start-up makes it fall back to its classic renderer on the next
+    /// launch, so graceful exit is the default for closing a session.
+    pub fn stop(&self, timeout: Duration) {
+        let _ = self.terminal.write(b"\x03");
+        std::thread::sleep(Duration::from_millis(500));
+        let _ = self.terminal.write(b"\x03");
+        if self.terminal.wait_exit(timeout).is_none() {
+            self.terminal.kill();
+        }
     }
 }
 
