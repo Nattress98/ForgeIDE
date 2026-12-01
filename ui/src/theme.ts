@@ -276,7 +276,10 @@ function applySemanticCss(t: ThemeName) {
 }
 
 const listeners = new Set<(t: ThemeName) => void>();
-export const onThemeChange = (f: (t: ThemeName) => void) => listeners.add(f);
+export const onThemeChange = (f: (t: ThemeName) => void) => {
+  listeners.add(f);
+  return () => void listeners.delete(f);
+};
 
 export function applyTheme(t: ThemeName) {
   setThemeSignal(t);
