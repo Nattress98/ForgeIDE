@@ -29,6 +29,8 @@ exceptions = [
     { crate = "selectors", allow = ["MPL-2.0"] },
     { crate = "dtoa-short", allow = ["MPL-2.0"] },
     { crate = "option-ext", allow = ["MPL-2.0"] },
+    # D15: Mozilla CA root certificates (data, not code) via the Tauri updater -> reqwest.
+    { crate = "webpki-root-certs", allow = ["CDLA-Permissive-2.0"] },
 ]
 
 [bans]

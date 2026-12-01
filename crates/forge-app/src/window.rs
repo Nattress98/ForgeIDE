@@ -2,6 +2,7 @@
 
 use tauri::{AppHandle, Manager, Theme};
 
+#[cfg(windows)]
 fn parse_hex(s: &str) -> Option<u32> {
     let s = s.trim().trim_start_matches('#');
     if s.len() != 6 {

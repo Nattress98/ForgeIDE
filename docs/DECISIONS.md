@@ -19,6 +19,7 @@ Owner review: **2026-11-30**. D1–D5 and D7–D12 approved. D6 and D8 revised t
 | D12 | Crate structure: `forge-core`, `forge-app` + `ui/` | APPROVED |
 | D13 | Crate-scoped licence exceptions for the file watcher: **`notify` (CC0-1.0)** and its dependency **`xxhash-rust` (BSL-1.0, Boost: permissive, OSI-approved)**. No mature alternative watcher exists. CC0 disclaims patent grants (the reason OSI never approved it); low risk for a filesystem watcher. | APPROVED (owner, 2026-12-01) |
 | D14 | Crate-scoped exceptions for **MPL-2.0**: `cssparser`, `cssparser-macros`, `selectors`, `dtoa-short` (Servo CSS crates via Tauri/wry) and `option-ext` (via `dirs`). MPL-2.0 is file-level weak copyleft: compatible with an MIT/Apache binary if used unmodified (or if changes to those files are published). Every Tauri app ships them; the alternative is not using Tauri (D1). | APPROVED (owner, 2026-12-01) |
+| D15 | Crate-scoped exception for **CDLA-Permissive-2.0**: `webpki-root-certs` (Mozilla CA root bundle, via the Tauri updater → `reqwest` → `rustls-platform-verifier`). Permissive data licence (attribution only, no copyleft); the crate ships certificate data, not code. The alternative is dropping auto-update. | PROPOSED (needs owner sign-off) |
 
 ## Open items arising
 - **D8 follow-up (SLICE-05):** the Roslyn server's MSBuildLocator may load an installed VS MSBuild for legacy projects. Under revised D8 that is acceptable, but Forge must report which MSBuild loaded each project, and the SDK-only path must still pass in CI.
