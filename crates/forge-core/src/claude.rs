@@ -309,7 +309,22 @@ fn respond(conn: &mut TcpStream, status: &str) -> io::Result<()> {
         conn,
         "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
     )?;
-    conn.flush()
+    conn.flush()?;
+    // Graceful close: early rejections (403/404/405/413) don't read the body.
+    // Closing a socket with unread input makes Windows send RST, so the client
+    // can see "connection reset" instead of our status. Half-close, then drain
+    // briefly (bounded in time and size) so the close is orderly.
+    let _ = conn.shutdown(std::net::Shutdown::Write);
+    let _ = conn.set_read_timeout(Some(Duration::from_millis(200)));
+    let mut sink = [0u8; 4096];
+    let mut drained = 0;
+    while drained < MAX_BODY {
+        match conn.read(&mut sink) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => drained += n,
+        }
+    }
+    Ok(())
 }
 
 fn handle_conn(mut conn: TcpStream, token: &str, tx: &Sender<HookEvent>) -> io::Result<()> {
