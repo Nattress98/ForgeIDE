@@ -15,7 +15,7 @@ import {
   debugStop,
   startDebug,
 } from "./debugui";
-import { claudeState } from "./terminal";
+import { claudeState, headroomEnabled, headroomPort, headroomStats, toggleHeadroom } from "./terminal";
 import { toggleTheme } from "./theme";
 import { lspConsent, lspStatus, setLspStatus } from "./lsp";
 import { Icon, type IconName } from "./icon";
@@ -107,6 +107,9 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
             <div class="menu-sep" />
             <div class="menu-item" onClick={() => props.actions.setRestoreSession(!props.actions.restoreSession())}>
               <span class="menu-check">{props.actions.restoreSession() ? "✓" : ""}</span> Reopen last session on startup
+            </div>
+            <div class="menu-item" onClick={() => (setMenu(false), void toggleHeadroom())} title="Route Claude Code through a local Headroom proxy (applies to the next Claude session)">
+              <span class="menu-check">{headroomEnabled() ? "✓" : ""}</span> Use Headroom (token compression)
             </div>
             <div class="menu-item" onClick={() => (setMenu(false), props.actions.resetLayout())}>
               Reset Layout
@@ -237,6 +240,11 @@ export function StatusBar(props: { workspace: Accessor<Workspace | undefined> })
           </span>
         </Show>
         <LspStatusItem />
+        <Show when={headroomPort() !== null}>
+          <span class="status-item" title={headroomTitle()}>
+            {headroomLabel()}
+          </span>
+        </Show>
         <Show when={activeInfo()}>
           {(a) => (
             <>
@@ -256,6 +264,20 @@ export function StatusBar(props: { workspace: Accessor<Workspace | undefined> })
       </div>
     </div>
   );
+}
+
+function headroomLabel() {
+  const s = headroomStats();
+  if (!s) return "Headroom: starting…";
+  return s.savingsPercent === null ? "Headroom: on" : `Headroom: ${Math.round(s.savingsPercent)}% saved`;
+}
+
+function headroomTitle() {
+  const s = headroomStats();
+  if (!s) return "Waiting for the Headroom proxy to answer";
+  const tok = s.tokensSaved === null ? "n/a" : s.tokensSaved.toLocaleString();
+  const usd = s.savingsUsd === null ? "n/a" : `$${s.savingsUsd.toFixed(2)}`;
+  return `Tokens saved: ${tok}\nCost saved: ${usd}`;
 }
 
 const LSP_LABEL: Record<string, string> = {
