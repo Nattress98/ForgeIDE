@@ -1,4 +1,4 @@
-﻿//! Project reading: a cheap static XML read (no process spawn), full MSBuild
+//! Project reading: a cheap static XML read (no process spawn), full MSBuild
 //! evaluation through `dotnet msbuild -getProperty/-getItem`, and the
 //! support-tier matrix from `docs/ARCHITECTURE.md` section 4.
 //!
@@ -443,6 +443,7 @@ pub fn evaluate(path: &Path, toolchain: &Toolchain) -> Result<Evaluation, Evalua
         .arg("-getItem:ProjectReference")
         .arg("-getItem:PackageReference")
         .envs(DOTNET_ENV);
+    crate::proc_tree::no_window(&mut cmd);
     let out = cmd.output().map_err(EvaluateError::Spawn)?;
     let stdout = String::from_utf8_lossy(&out.stdout).into_owned();
     let stderr = String::from_utf8_lossy(&out.stderr).into_owned();

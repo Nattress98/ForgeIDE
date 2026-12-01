@@ -33,6 +33,8 @@ pub struct LspState {
     status: Mutex<StatusDto>,
     /// Workspace waiting for consent (solution or project files).
     pending: Mutex<Option<Target>>,
+    /// Bumped on every workspace switch; stale start-ups abandon themselves.
+    generation: std::sync::atomic::AtomicU64,
 }
 
 struct Session {
@@ -97,6 +99,20 @@ fn has_consent(app: &AppHandle) -> bool {
         .is_some_and(|v| v["version"] == roslyn::PINNED_VERSION && v["accepted"] == true)
 }
 
+/// Gracefully stop the language server of the previous workspace (LSP
+/// `shutdown`/`exit`, killing the tree after a short timeout) and abandon any
+/// start-up in flight.
+pub fn stop(app: &AppHandle) {
+    let state = app.state::<LspState>();
+    state.generation.fetch_add(1, Ordering::SeqCst);
+    *state.pending.lock().expect("lsp pending") = None;
+    let old = state.session.lock().expect("lsp session").take();
+    if let Some(old) = old {
+        emit(app, "starting", "Switching workspace…", None);
+        old.client.shutdown_and_exit(Duration::from_secs(3));
+    }
+}
+
 /// Called by `open_workspace`. Starts the server if the user has accepted the
 /// licence, otherwise asks for consent.
 pub fn workspace_opened(
@@ -106,12 +122,6 @@ pub fn workspace_opened(
     projects: Vec<PathBuf>,
 ) {
     let state = app.state::<LspState>();
-    // A new workspace replaces any running server.
-    if let Some(old) = state.session.lock().expect("lsp session").take() {
-        std::thread::spawn(move || {
-            old.client.shutdown_and_exit(Duration::from_secs(3));
-        });
-    }
     let target = Target {
         root: root.to_path_buf(),
         solution,
@@ -171,10 +181,11 @@ pub fn lsp_consent(app: AppHandle, state: State<'_, LspState>, accept: bool) -> 
 const MAX_RESTARTS: u32 = 3;
 
 fn start(app: AppHandle, target: Target) {
+    let generation = app.state::<LspState>().generation.load(Ordering::SeqCst);
     std::thread::spawn(move || {
         let mut restarts = 0;
         loop {
-            match run(&app, &target) {
+            match run(&app, &target, generation) {
                 // Session replaced (new workspace) or shut down deliberately.
                 Ok(Exit::Replaced) => return,
                 Ok(Exit::Crashed) if restarts < MAX_RESTARTS => {
@@ -213,7 +224,8 @@ enum Exit {
     Crashed,
 }
 
-fn run(app: &AppHandle, t: &Target) -> Result<Exit, String> {
+fn run(app: &AppHandle, t: &Target, generation: u64) -> Result<Exit, String> {
+    let stale = || app.state::<LspState>().generation.load(Ordering::SeqCst) != generation;
     let base = data_dir(app)?;
     let tool_dir = base.join("roslyn");
     let exe = match roslyn::installed(&tool_dir) {
@@ -229,6 +241,8 @@ fn run(app: &AppHandle, t: &Target) -> Result<Exit, String> {
                 .map_err(|e| format!("Could not install the language server: {e}"))?
         }
     };
+    // Short launch path so the .NET Framework BuildHost can start (MAX_PATH).
+    let exe = roslyn::short_path_exe(&tool_dir).unwrap_or(exe);
 
     // The server does not restore packages itself.
     emit(app, "restoring", "Restoring NuGet packages…", None);
@@ -237,6 +251,9 @@ fn run(app: &AppHandle, t: &Target) -> Result<Exit, String> {
         None => t.projects.iter().map(PathBuf::as_path).collect(),
     };
     for target in targets {
+        if stale() {
+            return Ok(Exit::Replaced);
+        }
         let mut cmd = std::process::Command::new("dotnet");
         cmd.arg("restore")
             .arg(target)
@@ -246,14 +263,13 @@ fn run(app: &AppHandle, t: &Target) -> Result<Exit, String> {
         for (k, v) in roslyn::dotnet_env() {
             cmd.env(k, v);
         }
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
-        }
+        forge_core::no_window(&mut cmd);
         let _ = cmd.output(); // failures surface later as diagnostics
     }
 
+    if stale() {
+        return Ok(Exit::Replaced);
+    }
     emit(app, "starting", "Starting the language server…", None);
     let log_dir = base.join("logs");
     let _ = std::fs::create_dir_all(&log_dir);
@@ -265,6 +281,10 @@ fn run(app: &AppHandle, t: &Target) -> Result<Exit, String> {
     )
     .map_err(|e| format!("Could not start the language server: {e}"))?;
     roslyn::configure(&client);
+    if stale() {
+        client.shutdown_and_exit(Duration::from_secs(3));
+        return Ok(Exit::Replaced);
+    }
     let init = client
         .initialize(
             &t.root,
@@ -285,6 +305,10 @@ fn run(app: &AppHandle, t: &Target) -> Result<Exit, String> {
     }
     .map_err(|e| e.to_string())?;
 
+    if stale() {
+        client.shutdown_and_exit(Duration::from_secs(3));
+        return Ok(Exit::Replaced);
+    }
     let session = Arc::new(Session {
         client: Arc::new(client),
         ready: AtomicBool::new(false),

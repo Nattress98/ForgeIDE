@@ -171,6 +171,7 @@ export function Explorer(props: { workspace: Accessor<Workspace | undefined>; st
     <div class="explorer">
       <Show
         when={props.workspace()}
+        keyed
         fallback={
           <div class="empty-state">
             <div class="empty-title">No solution open</div>
@@ -195,8 +196,8 @@ export function Explorer(props: { workspace: Accessor<Workspace | undefined>; st
               />
             </div>
             <div class="tree">
-              <Show when={query().trim()} fallback={<NodeRow node={ws().tree} depth={0} />}>
-                <SearchResults root={ws().root} query={query().trim()} />
+              <Show when={query().trim()} fallback={<NodeRow node={ws.tree} depth={0} />}>
+                <SearchResults root={ws.root} query={query().trim()} />
               </Show>
             </div>
           </>

@@ -1,5 +1,6 @@
 // Forge themes: CSS variables (styles.css), Monaco and xterm palettes.
 import { createSignal } from "solid-js";
+import { invoke } from "@tauri-apps/api/core";
 import { monaco } from "./monaco";
 
 export type ThemeName = "dark" | "light";
@@ -287,7 +288,20 @@ export function applyTheme(t: ThemeName) {
   document.documentElement.dataset.theme = t;
   monaco.editor.setTheme(t === "dark" ? "forge-dark" : "forge-light");
   applySemanticCss(t);
+  syncTitlebar(t);
   listeners.forEach((f) => f(t));
+}
+
+/** Make the native title bar follow the theme (window theme + DWM colours). */
+function syncTitlebar(t: ThemeName) {
+  requestAnimationFrame(() => {
+    const css = getComputedStyle(document.documentElement);
+    void invoke("set_titlebar", {
+      dark: t === "dark",
+      background: css.getPropertyValue("--bg-bar").trim(),
+      foreground: css.getPropertyValue("--fg").trim(),
+    }).catch(() => {});
+  });
 }
 
 export const toggleTheme = () => applyTheme(theme() === "dark" ? "light" : "dark");

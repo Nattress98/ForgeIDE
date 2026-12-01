@@ -11,7 +11,7 @@ import { StandaloneServices } from "monaco-esm/editor/standalone/browser/standal
 // @ts-expect-error internal Monaco module (debug probe for e2e tests only)
 import { IStandaloneThemeService } from "monaco-esm/editor/standalone/common/standaloneTheme.js";
 import { mark, maybeRunMeasurement, reportReady } from "./perf";
-import { activeInfo, documentComponents, documentTabs, documentsTestApi, initDocuments, openDocument } from "./documents";
+import { activeInfo, closeAllDocuments, documentComponents, documentTabs, documentsTestApi, initDocuments, openDocument, openPaths } from "./documents";
 import { Explorer } from "./explorer";
 import { ipc, type TreeNode, type Workspace } from "./ipc";
 import {
@@ -28,13 +28,16 @@ import {
 } from "./buildui";
 import { CallStackPanel, LocalsPanel, WatchPanel, debugTestApi, handleDebugKey, initDebug } from "./debugui";
 import { claudePanel, setTerminalWorkspace, shellPanel } from "./terminal";
-import { ActivityBar, LspConsentBar, StatusBar, TopBar, type ShellActions } from "./shell";
+import { ActivityBar, LoadingOverlay, LspConsentBar, StatusBar, TopBar, type RecentEntry, type ShellActions } from "./shell";
 import { cleanupDocument, initLsp, lspConsent, lspDebug, lspStatus } from "./lsp";
-import { initEditorCommands } from "./commands";
+import { initEditorCommands, registerShortcut } from "./commands";
+import { initPlacement, kindOf, placementFor } from "./placement";
+import { initShortcuts, openShortcuts } from "./shortcuts";
 import { initGoTo, openGoTo } from "./goto";
 import { FindPanel, findTestApi, initFind, openFind } from "./findpanel";
 import { applyTheme, editorOptions, theme } from "./theme";
 import { Icon } from "./icon";
+import { checkForUpdates } from "./updater";
 import "./styles.css";
 
 // Records whether the embedded bundle or a dev server is being measured.
@@ -57,17 +60,102 @@ function firstProject(n: TreeNode): string | null {
   return null;
 }
 
+const [loading, setLoading] = createSignal<string | null>(null);
+const [recents, setRecents] = createSignal<RecentEntry[]>([]);
+const refreshRecents = () => void invoke<RecentEntry[]>("recent_list").then(setRecents).catch(() => {});
+const BUSY_LSP = ["installing", "restoring", "starting", "loading"];
+const nextFrame = () => new Promise<void>((r) => requestAnimationFrame(() => r()));
+
+/** Wait (bounded) until Roslyn has settled for the freshly opened workspace. */
+async function waitForLsp(timeoutMs: number) {
+  const end = Date.now() + timeoutMs;
+  await new Promise((r) => setTimeout(r, 300));
+  while (Date.now() < end && BUSY_LSP.includes(lspStatus().state)) {
+    await new Promise((r) => setTimeout(r, 100));
+  }
+}
+
+// ------------------------------------------------------------------ session
+// The dock layout is saved separately (LAYOUT_KEY); this records what was
+// open so the next launch can reopen it.
+
+const SESSION_KEY = "forge.session.v1";
+const RESTORE_KEY = "forge.restoreSession";
+interface Session {
+  workspace?: string;
+  docs: string[];
+  active?: string;
+}
+let sessionPath: string | undefined;
+/** False until startup restore finishes, so the restore itself can't overwrite the session. */
+let sessionReady = false;
+const [restoreSession, setRestoreSessionSignal] = createSignal(localStorage.getItem(RESTORE_KEY) !== "0");
+function setRestoreSession(on: boolean) {
+  localStorage.setItem(RESTORE_KEY, on ? "1" : "0");
+  setRestoreSessionSignal(on);
+}
+
+function saveSession() {
+  if (!sessionReady) return;
+  const s: Session = { workspace: sessionPath, docs: openPaths(), active: activeInfo()?.path };
+  localStorage.setItem(SESSION_KEY, JSON.stringify(s));
+}
+
+async function restoreLastSession() {
+  try {
+    const s: Session | null = JSON.parse(localStorage.getItem(SESSION_KEY) ?? "null");
+    if (!restoreSession() || !s?.workspace) return;
+    await loadWorkspace(s.workspace);
+    for (const p of s.docs) await openDocument(p).catch(() => {});
+    if (s.active) await openDocument(s.active).catch(() => {});
+  } catch {
+    // A moved/deleted workspace just means starting fresh.
+  } finally {
+    sessionReady = true;
+    saveSession();
+  }
+}
+
+function resetLayout() {
+  localStorage.removeItem(LAYOUT_KEY);
+  const docs = openPaths();
+  api.clear();
+  defaultLayout(api);
+  if (workspace()) api.getPanel("welcome")?.api.close();
+  // After the dock's removal handlers have disposed the old document panels.
+  setTimeout(() => docs.forEach((p) => void openDocument(p)), 0);
+}
+
 async function loadWorkspace(path: string) {
+  // Tabs from the previous workspace don't belong to the new one.
+  if (workspace() && !(await closeAllDocuments())) return workspace();
   setStatus(`Loading ${path}…`);
+  setLoading(`Opening ${path}…`);
+  // The Claude session belongs to the old workspace; the core stops it, and
+  // the panel is reopened against the new one below.
+  const hadClaude = !!api.getPanel("claude");
+  if (hadClaude) api.getPanel("claude")!.api.close();
   try {
     const ws = await ipc.openWorkspace(path);
     setWorkspace(ws);
+    sessionPath = path;
+    saveSession();
+    // The start page has done its job once something is open.
+    api.getPanel("welcome")?.api.close();
     setStartupProject(firstProject(ws.tree));
     setStatus("");
+    refreshRecents();
+    await nextFrame();
+    await nextFrame(); // explorer rendered
+    setLoading("Loading projects (IntelliSense)…");
+    await waitForLsp(20000);
+    if (hadClaude) showPanel(api, "claude");
     return ws;
   } catch (e) {
     setStatus(`Could not open ${path}: ${e}`);
     throw e;
+  } finally {
+    setLoading(null);
   }
 }
 
@@ -170,11 +258,13 @@ function showPanel(api: DockviewApi, id: string) {
   } else {
     const def = PANELS[id];
     const sibling = (GROUP_OF[id] ?? []).map((s) => api.getPanel(s)).find(Boolean);
+    const kind = kindOf(id);
+    const remembered = placementFor(kind, kind === "editor" ? ["solution", "git"] : []);
     api.addPanel({
       id,
       component: def.component,
       title: def.title,
-      position: sibling ? { referencePanel: sibling.id, direction: "within" } : def.position?.(api),
+      position: remembered ?? (sibling ? { referencePanel: sibling.id, direction: "within" } : def.position?.(api)),
     });
   }
   setActivePanel(id);
@@ -197,6 +287,13 @@ function defaultLayout(api: DockviewApi) {
 let api!: DockviewApi;
 const actions: ShellActions = {
   openWorkspace: (dir) => void pickWorkspace(dir),
+  openPath: (p) => void loadWorkspace(p).catch(() => {}),
+  clearRecent: () => void invoke("recent_clear").then(refreshRecents),
+  showShortcuts: openShortcuts,
+  checkUpdates: () => void checkForUpdates(true),
+  resetLayout,
+  restoreSession,
+  setRestoreSession,
   showPanel: (id) => showPanel(api, id),
   saveActive: () => {
     const p = activeInfo()?.path;
@@ -204,7 +301,12 @@ const actions: ShellActions = {
   },
 };
 
-render(() => <TopBar workspace={workspace} status={status} actions={actions} />, document.getElementById("topbar")!);
+refreshRecents();
+requestAnimationFrame(() => requestAnimationFrame(() => document.getElementById("splash")?.remove()));
+render(() => <TopBar workspace={workspace} status={status} actions={actions} recents={recents} />, document.getElementById("topbar")!);
+const overlayHost = document.createElement("div");
+document.body.append(overlayHost);
+render(() => <LoadingOverlay message={loading} />, overlayHost);
 render(() => <LspConsentBar />, document.getElementById("infobar")!);
 render(() => <ActivityBar active={activePanel} actions={actions} />, document.getElementById("activity")!);
 render(() => <StatusBar workspace={workspace} />, document.getElementById("statusbar")!);
@@ -241,6 +343,8 @@ api = createDockview(document.getElementById("dock")!, {
   },
   createTabComponent: (options) => documentTabs[options.name as keyof typeof documentTabs]?.(),
 });
+initPlacement(api);
+initShortcuts();
 initDocuments(api);
 initLsp();
 initEditorCommands();
@@ -267,14 +371,46 @@ try {
   api.clear();
   defaultLayout(api);
 }
-api.onDidLayoutChange(() => localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON())));
+api.onDidLayoutChange(() => {
+  localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON()));
+  saveSession();
+});
+window.addEventListener("beforeunload", saveSession);
+void restoreLastSession();
+setTimeout(() => void checkForUpdates(false), 5000);
 
 // VS-style global shortcuts (capture phase so the editor can't swallow them).
+let chordK = false;
+for (const [keys, title] of [
+  ["Ctrl+Shift+B", "Build"],
+  ["Ctrl+F5", "Run startup project"],
+  ["Shift+F5", "Stop running / debugging"],
+  ["F5", "Start debugging / Continue"],
+  ["F10", "Debug: Step over"],
+  ["F11", "Debug: Step into"],
+  ["Shift+F11", "Debug: Step out"],
+  ["Ctrl+T", "Go to All"],
+  ["Ctrl+P", "Go to All (search files)"],
+  ["Ctrl+Shift+F", "Find in Files"],
+  ["Ctrl+Shift+H", "Replace in Files"],
+  ["Ctrl+S", "Save"],
+  ["Ctrl+K, Ctrl+S", "Keyboard Shortcuts"],
+])
+  registerShortcut({ keys, title, category: "Forge" });
+
 window.addEventListener(
   "keydown",
   (e) => {
     const ctrl = e.ctrlKey || e.metaKey;
     const key = e.key.toLowerCase();
+    if (chordK && ctrl && key === "s") {
+      chordK = false;
+      e.preventDefault();
+      e.stopPropagation();
+      openShortcuts();
+      return;
+    }
+    chordK = ctrl && !e.shiftKey && !e.altKey && key === "k";
     const buildTarget = workspace()?.solution ?? startupProject();
     const handled = () => (e.preventDefault(), e.stopPropagation());
     if (handleDebugKey(e, startupProject())) {

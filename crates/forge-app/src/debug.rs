@@ -46,6 +46,19 @@ pub struct DebugState {
 }
 
 impl DebugState {
+    /// End any build, session, debuggee and adapter (workspace switch).
+    pub fn stop_now(&self) {
+        self.stop_requested.store(true, Ordering::SeqCst);
+        if let Some(c) = self.build.lock().expect("debug build").take() {
+            c.cancel();
+        }
+        let live = self.session.lock().expect("debug session").clone();
+        if let Some(s) = live {
+            let _ = s.client.disconnect(true);
+            s.client.kill();
+        }
+    }
+
     fn session(&self) -> Result<Arc<Session>, String> {
         self.session
             .lock()

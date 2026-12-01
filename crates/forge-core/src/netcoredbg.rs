@@ -252,7 +252,7 @@ fn install_into(asset: &Asset, tool_dir: &Path, stage: &Path) -> Result<PathBuf,
     let archive = stage.join(asset.file_name);
     run_tool(
         "curl",
-        Command::new("curl")
+        crate::proc_tree::no_window(&mut Command::new("curl"))
             .args(["--fail", "--silent", "--show-error", "--location"])
             .args(["--retry", "3", "--output"])
             .arg(&archive)
@@ -267,7 +267,7 @@ fn install_into(asset: &Asset, tool_dir: &Path, stage: &Path) -> Result<PathBuf,
     };
     run_tool(
         "tar",
-        Command::new("tar")
+        crate::proc_tree::no_window(&mut Command::new("tar"))
             .arg(flag)
             .arg(&archive)
             .arg("-C")

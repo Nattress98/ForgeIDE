@@ -28,6 +28,20 @@ pub struct ProcState {
 }
 
 impl ProcState {
+    /// Cancel every build/run (workspace switch).
+    pub fn cancel_all(&self) {
+        let all: Vec<Canceller> = self
+            .active
+            .lock()
+            .expect("proc lock")
+            .drain()
+            .map(|(_, c)| c)
+            .collect();
+        for c in all {
+            c.cancel();
+        }
+    }
+
     fn add(&self, c: Canceller) -> u32 {
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         self.active.lock().expect("proc lock").insert(id, c);

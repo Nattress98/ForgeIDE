@@ -1076,10 +1076,18 @@ select.config {
   width: 180px;
 }
 .chev-btn {
-  width: 22px;
-  padding: 2px;
+  box-sizing: border-box;
+  position: relative;
+  z-index: 1;
+  width: 24px;
+  height: 24px;
+  padding: 0;
   justify-content: center;
-  flex: 0 0 22px;
+  flex: 0 0 24px;
+}
+.find-row > input {
+  position: relative;
+  z-index: 0;
 }
 .toggle {
   min-width: 28px;
@@ -1294,3 +1302,137 @@ select.config {
 .frame-loc {
   color: var(--fg-muted);
 }
+
+/* ---------------------------------------------- menu extras, overlays, splash */
+
+.menu-sep {
+  height: 1px;
+  margin: 4px 2px;
+  background: var(--border);
+}
+.menu-label {
+  padding: 4px 10px 2px;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.menu-item.disabled {
+  color: var(--fg-muted);
+  cursor: default;
+}
+.menu-hint {
+  margin-left: auto;
+  padding-left: 16px;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+.loading-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 3000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #0007;
+}
+.loading-box {
+  width: 360px;
+  padding: 16px 20px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #0008;
+}
+.loading-text {
+  margin-bottom: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.loading-bar {
+  height: 4px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--border);
+}
+.loading-bar-fill {
+  width: 35%;
+  height: 100%;
+  background: var(--accent);
+  animation: loading-slide 1.1s ease-in-out infinite;
+}
+@keyframes loading-slide {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(300%);
+  }
+}
+.overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 2500;
+  display: flex;
+  justify-content: center;
+  padding-top: 8vh;
+  background: #0006;
+}
+.shortcuts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: 640px;
+  max-height: 70vh;
+  padding: 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px #0008;
+}
+.shortcuts-list {
+  overflow-y: auto;
+}
+.shortcut-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 6px;
+}
+.shortcut-row:hover {
+  background: var(--bg-sel);
+}
+.shortcut-title {
+  flex: 1;
+}
+.shortcut-cat {
+  font-size: 11px;
+  color: var(--fg-muted);
+}
+#splash {
+  position: fixed;
+  inset: 0;
+  z-index: 5000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font: 600 28px system-ui, sans-serif;
+  letter-spacing: 1px;
+  background: var(--bg);
+  color: var(--fg-muted);
+}
+
+/* Pre-paint background. Must live in the stylesheet, not an inline <style> in
+   index.html: Tauri then adds a style nonce to the CSP and 'unsafe-inline' is
+   ignored, which blocks Monaco's runtime token-colour styles. */
+html[data-theme="dark"] body {
+  background: #191714;
+}
+html[data-theme="light"] body {
+  background: #fbf8f3;
+}
+
+.menu-check { display: inline-block; width: 16px; text-align: center; }

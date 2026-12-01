@@ -12,7 +12,7 @@ use forge_core::project::{Os, Tier, read_project_static, support_tier};
 use forge_core::solution::{Solution, SolutionNode};
 use forge_core::toolchain::{self, DotnetStatus, Toolchain};
 use serde::Serialize;
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Manager, State};
 
 use crate::docs::{self, DocState};
 
@@ -250,6 +250,40 @@ fn describe(tc: &Toolchain) -> String {
     }
 }
 
+static HAD_WORKSPACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Shut down everything that belongs to the previous workspace: Claude,
+/// builds/runs, the debugger, Roslyn, and MSBuild/compiler servers. Graceful
+/// first (LSP shutdown/exit, Ctrl+C to Claude), killing after a short timeout.
+/// Output from processes being torn down is dropped, not surfaced.
+fn teardown_previous(app: &AppHandle) {
+    use std::sync::atomic::Ordering;
+    crate::terminal::shutdown_claude(app);
+    app.state::<crate::buildrun::ProcState>().cancel_all();
+    app.state::<crate::debug::DebugState>().stop_now();
+    crate::lsp::stop(app);
+    if HAD_WORKSPACE.swap(true, Ordering::SeqCst) && toolchain().has_dotnet() {
+        let mut cmd = std::process::Command::new("dotnet");
+        cmd.args(["build-server", "shutdown"])
+            .envs(forge_core::toolchain::DOTNET_ENV)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        forge_core::no_window(&mut cmd);
+        if let Ok(mut child) = cmd.spawn() {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
+            while matches!(child.try_wait(), Ok(None)) {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+        }
+    }
+}
+
 /// Open a solution file or a folder. Starts watching the workspace root.
 #[tauri::command]
 pub async fn open_workspace(
@@ -260,12 +294,22 @@ pub async fn open_workspace(
     // Canonical paths (no 8.3 short names, no \\?\ prefix) so they match the
     // document and watcher paths the UI compares against.
     let p = normalize_path(Path::new(&path));
-    let (root, solution, tree, tc) = tauri::async_runtime::spawn_blocking(move || {
-        let tc = toolchain();
-        load(&p, tc).map(|(r, s, t)| (r, s, t, tc))
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || teardown_previous(&app))
+            .await
+            .map_err(|e| e.to_string())?;
+    }
+    let (root, solution, tree, tc) = tauri::async_runtime::spawn_blocking({
+        let p = p.clone();
+        move || {
+            let tc = toolchain();
+            load(&p, tc).map(|(r, s, t)| (r, s, t, tc))
+        }
     })
     .await
     .map_err(|e| e.to_string())??;
+    crate::recent::add(&app, &p);
     docs::watch_root(&app, &state, &root)?;
     let mut projects = Vec::new();
     collect_projects(&tree, &mut projects);
