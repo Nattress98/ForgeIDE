@@ -331,6 +331,22 @@ Object.assign(window, {
   __forgeTest: {
     openWorkspace: loadWorkspace,
     openDocument,
+    showPanel: (id: string) => showPanel(api, id),
+    /** Dockview operations for ui/tests/panels.mjs. */
+    dock: {
+      panels: () => api.panels.map((p) => ({ id: p.id, group: p.group.id, active: p.api.isActive })),
+      has: (id: string) => !!api.getPanel(id),
+      /** Move a panel into a new group to the right of its own (split right). */
+      splitRight: (id: string) => {
+        const p = api.getPanel(id)!;
+        p.api.moveTo({ group: p.group, position: "right" });
+      },
+      /** Move a panel back into the group of another panel. */
+      moveInto: (id: string, otherId: string) => {
+        api.getPanel(id)!.api.moveTo({ group: api.getPanel(otherId)!.group, position: "center" });
+      },
+      close: (id: string) => api.getPanel(id)?.api.close(),
+    },
     docs: documentsTestApi,
     build: buildTestApi,
     debug: debugTestApi,

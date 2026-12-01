@@ -372,10 +372,15 @@ export function initDocuments(api: DockviewApi) {
     if (!m) return;
     const doc = docs.get(Number(m[1]));
     if (!doc) return;
-    docs.delete(doc.id);
-    byPath.delete(doc.path);
-    void ipc.docClose(doc.id);
-    doc.model.dispose();
+    // A move between groups may surface as remove + add of the same panel id:
+    // only close the document if the panel is still gone after the operation.
+    setTimeout(() => {
+      if (dock.getPanel(panel.id) || docs.get(doc.id) !== doc) return;
+      docs.delete(doc.id);
+      for (const [k, v] of byPath) if (v === doc.id) byPath.delete(k);
+      void ipc.docClose(doc.id);
+      doc.model.dispose();
+    }, 0);
   });
 }
 

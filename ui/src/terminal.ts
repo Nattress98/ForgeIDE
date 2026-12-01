@@ -3,6 +3,11 @@
 // Shell terminal: closing the tab ends the shell. Claude panel: closing it only
 // detaches (the session keeps running and replays when reopened); "End
 // session" stops Claude gracefully.
+//
+// Both panels share `makeTerm` + `wire`: the terminal is fitted only while its
+// host is laid out (visible, non-zero size), the PTY is resized whenever the
+// fitted size changes or a session becomes known, and clicking/activating the
+// panel focuses xterm.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { Terminal } from "@xterm/xterm";
 import { FitAddon } from "@xterm/addon-fit";
@@ -35,8 +40,8 @@ function makeTerm(host: HTMLElement) {
   const fit = new FitAddon();
   term.loadAddon(fit);
   term.open(host);
-  onThemeChange((t) => (term.options.theme = xtermTheme(t)));
-  return { term, fit };
+  const offTheme = onThemeChange((t) => (term.options.theme = xtermTheme(t)));
+  return { term, fit, offTheme };
 }
 
 function dataChannel(term: Terminal) {
@@ -45,19 +50,48 @@ function dataChannel(term: Terminal) {
   return ch;
 }
 
+/** Keystrokes -> PTY, and keep the PTY size equal to the fitted size. */
 function wire(term: Terminal, fit: FitAddon, host: HTMLElement, session: () => number | null) {
-  term.onData((data) => {
+  const input = term.onData((data) => {
     const s = session();
     if (s !== null) void invoke("term_write", { session: s, data });
   });
-  const ro = new ResizeObserver(() => {
-    if (!host.isConnected || host.clientWidth === 0) return;
+  /** Fit to the host (only when it is actually laid out) and tell the PTY.
+   * Returns false while the host is hidden or detached. */
+  const sync = () => {
+    if (!host.isConnected || host.clientWidth === 0 || host.clientHeight === 0) return false;
     fit.fit();
     const s = session();
     if (s !== null) void invoke("term_resize", { session: s, cols: term.cols, rows: term.rows });
-  });
+    return true;
+  };
+  const ro = new ResizeObserver(sync);
   ro.observe(host);
-  return ro;
+  return {
+    sync,
+    dispose() {
+      ro.disconnect();
+      input.dispose();
+    },
+  };
+}
+
+/** Focus xterm when the panel is clicked or becomes the active tab, and re-fit
+ * (it may have been hidden or moved while inactive). */
+function focusOnActivate(
+  element: HTMLElement,
+  params: { api: { onDidActiveChange: (f: (e: { isActive: boolean }) => void) => { dispose(): void } } },
+  term: () => Terminal | undefined,
+  sync: () => () => boolean,
+) {
+  element.addEventListener("mousedown", () => term()?.focus());
+  return params.api.onDidActiveChange((e) => {
+    if (!e.isActive) return;
+    requestAnimationFrame(() => {
+      sync()();
+      term()?.focus();
+    });
+  });
 }
 
 export function shellPanel(): IContentRenderer {
@@ -67,16 +101,22 @@ export function shellPanel(): IContentRenderer {
   host.className = "term-host";
   element.append(host);
   let session: number | null = null;
-  let ro: ResizeObserver | undefined;
+  let disposed = false;
+  let ctl: ReturnType<typeof wire> | undefined;
   let term: Terminal | undefined;
+  let offTheme: (() => void) | undefined;
+  let activeSub: { dispose(): void } | undefined;
   return {
     element,
-    init() {
+    init(params) {
+      activeSub = focusOnActivate(element, params, () => term, () => () => ctl?.sync() ?? false);
       requestAnimationFrame(async () => {
+        if (disposed) return;
         const made = makeTerm(host);
         term = made.term;
-        made.fit.fit();
-        ro = wire(made.term, made.fit, host, () => session);
+        offTheme = made.offTheme;
+        ctl = wire(made.term, made.fit, host, () => session);
+        ctl.sync();
         try {
           const r = await invoke<{ session: number; attachment: number }>("term_open_shell", {
             cwd: workspaceRoot() ?? ".",
@@ -84,14 +124,22 @@ export function shellPanel(): IContentRenderer {
             rows: made.term.rows,
             onData: dataChannel(made.term),
           });
+          if (disposed) {
+            void invoke("term_close", { session: r.session });
+            return;
+          }
           session = r.session;
+          ctl.sync(); // the host may have been resized/hidden while the shell started
         } catch (e) {
           made.term.write(`\r\n\x1b[31mCould not start shell: ${e}\x1b[0m\r\n`);
         }
       });
     },
     dispose() {
-      ro?.disconnect();
+      disposed = true;
+      activeSub?.dispose();
+      ctl?.dispose();
+      offTheme?.();
       if (session !== null) void invoke("term_close", { session });
       term?.dispose();
     },
@@ -120,10 +168,6 @@ export function claudePanel(): IContentRenderer {
   end.className = "ghost";
   end.textContent = "End session";
   end.title = "Stop Claude Code (Ctrl+C twice, then force)";
-  const start = document.createElement("button");
-  start.className = "ghost";
-  start.textContent = "New session";
-  start.hidden = true;
   header.append(title, badge, document.createElement("span"), end);
   const hint = document.createElement("div");
   hint.className = "claude-hint";
@@ -132,22 +176,28 @@ export function claudePanel(): IContentRenderer {
   element.append(header, hint, host);
 
   let attachment: number | null = null;
-  let ro: ResizeObserver | undefined;
+  let disposed = false;
+  let ctl: ReturnType<typeof wire> | undefined;
   let term: Terminal | undefined;
-  let fitAddon: FitAddon | undefined;
+  let offTheme: (() => void) | undefined;
+  let activeSub: { dispose(): void } | undefined;
   const renderBadge = () => {
     const s = claudeState();
     badge.textContent = STATE_LABEL[s];
     badge.dataset.state = s;
     end.disabled = s === "none" || s === "exited";
-    start.hidden = true; // the empty-state hint has the start button
     // Empty state: explain where Claude will run and offer to start it.
     const root = workspaceRoot();
     const idle = s === "none" || s === "exited";
     hint.hidden = !idle;
+    // Hidden while "none": xterm must not be fitted until it is shown again.
     host.style.display = s === "none" ? "none" : "";
     hint.replaceChildren();
-    if (!idle) return;
+    if (!idle) {
+      // The host just became visible: fit once layout has happened.
+      if (ctl) requestAnimationFrame(() => ctl?.sync());
+      return;
+    }
     const msg = document.createElement("div");
     if (root) {
       msg.innerHTML = `Claude Code will run in <b></b>, using your installed CLI, sign-in and permission settings.`;
@@ -165,25 +215,35 @@ export function claudePanel(): IContentRenderer {
   let disposeBadge: (() => void) | undefined;
 
   const open = async () => {
-    if (!term || !fitAddon) return;
+    if (!term || !ctl) return;
     const root = workspaceRoot();
     if (!root) return;
-    setClaudeState("starting");
+    const t = term;
+    setClaudeState("starting"); // un-hides the host
+    void host.offsetWidth; // force layout so the fit below sees the real size
+    ctl.sync();
     const onState = new Channel<{ state: ClaudeState; exitCode: number | null }>();
     onState.onmessage = (s) => setClaudeState(s.state);
     try {
       const r = await invoke<{ session: number; attachment: number }>("claude_open", {
         workspace: root,
-        cols: term.cols,
-        rows: term.rows,
-        onData: dataChannel(term),
+        cols: t.cols,
+        rows: t.rows,
+        onData: dataChannel(t),
         onState,
       });
       claudeSession = r.session;
+      if (disposed) {
+        // Panel went away while the session was starting: detach right away.
+        void invoke("term_detach", { attachment: r.attachment });
+        return;
+      }
       attachment = r.attachment;
+      ctl.sync(); // size may have changed while starting; always tell the PTY
+      t.focus();
     } catch (e) {
       setClaudeState("none");
-      term.write(`\r\n\x1b[31m${e}\x1b[0m\r\n\x1b[2mInstall Claude Code (https://code.claude.com) and reopen this panel.\x1b[0m\r\n`);
+      t.write(`\r\n\x1b[31m${e}\x1b[0m\r\n\x1b[2mInstall Claude Code (https://code.claude.com) and reopen this panel.\x1b[0m\r\n`);
     }
   };
 
@@ -194,30 +254,32 @@ export function claudePanel(): IContentRenderer {
     await invoke("term_close", { session: s });
     setClaudeState("exited");
   };
-  start.onclick = () => {
-    term?.reset();
-    void open();
-  };
 
   return {
     element,
-    init() {
+    init(params) {
       disposeBadge = createRoot((dispose) => (createEffect(renderBadge), dispose));
+      activeSub = focusOnActivate(element, params, () => term, () => () => ctl?.sync() ?? false);
       requestAnimationFrame(() => {
+        if (disposed) return;
         const made = makeTerm(host);
         term = made.term;
-        fitAddon = made.fit;
-        made.fit.fit();
-        ro = wire(made.term, made.fit, host, () => claudeSession);
+        offTheme = made.offTheme;
+        ctl = wire(made.term, made.fit, host, () => claudeSession);
+        ctl.sync();
         // Re-attach to a live session; otherwise wait for "Start Claude Code".
         if (claudeSession !== null && claudeState() !== "exited") void open();
       });
     },
     dispose() {
+      disposed = true;
+      activeSub?.dispose();
       disposeBadge?.();
-      ro?.disconnect();
+      ctl?.dispose();
+      offTheme?.();
       // Detach only: Claude keeps working while the panel is closed.
       if (attachment !== null) void invoke("term_detach", { attachment });
+      attachment = null;
       term?.dispose();
     },
   };
