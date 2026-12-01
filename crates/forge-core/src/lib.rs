@@ -5,10 +5,15 @@
 //! `docs/ARCHITECTURE.md` for the module plan; modules land with their
 //! vertical-slice tickets (SLICE-03 onwards).
 
+pub mod build;
+pub mod diagnostics;
 pub mod discovery;
 pub mod documents;
 pub mod fssync;
+pub mod launch_settings;
+mod proc_tree;
 pub mod project;
+pub mod run;
 pub mod solution;
 pub mod toolchain;
 
