@@ -44,9 +44,25 @@ import "monaco-esm/editor/standalone/browser/quickAccess/standaloneCommandsQuick
 import "monaco-esm/editor/standalone/browser/quickAccess/standaloneGotoLineQuickAccess.js";
 import "monaco-esm/editor/standalone/browser/referenceSearch/standaloneReferenceSearch.js";
 
-// Syntax highlighting (Monarch). Semantic highlighting arrives via LSP later.
+// Syntax highlighting (Monarch, loaded lazily per language). Semantic
+// (VS-style) classification comes from the language server (SLICE-05).
 import "monaco-esm/languages/definitions/csharp/register.js";
+import "monaco-esm/languages/definitions/fsharp/register.js";
+import "monaco-esm/languages/definitions/vb/register.js";
+import "monaco-esm/languages/definitions/razor/register.js";
 import "monaco-esm/languages/definitions/xml/register.js";
+import "monaco-esm/languages/definitions/powershell/register.js";
+import "monaco-esm/languages/definitions/bat/register.js";
+import "monaco-esm/languages/definitions/shell/register.js";
+import "monaco-esm/languages/definitions/yaml/register.js";
+import "monaco-esm/languages/definitions/ini/register.js";
+import "monaco-esm/languages/definitions/markdown/register.js";
+import "monaco-esm/languages/definitions/html/register.js";
+import "monaco-esm/languages/definitions/css/register.js";
+import "monaco-esm/languages/definitions/javascript/register.js";
+import "monaco-esm/languages/definitions/typescript/register.js";
+import "monaco-esm/languages/definitions/sql/register.js";
+import "monaco-esm/languages/definitions/dockerfile/register.js";
 
 self.MonacoEnvironment = {
   getWorker: () => new EditorWorker(),

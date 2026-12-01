@@ -23,7 +23,13 @@ const lf = (s) => s.replace(/\r\n/g, "\n");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const app = spawn(exe, [], {
-  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
+  env: {
+    ...process.env,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+    // Own WebView2 profile: works alongside a running Forge and isolates
+    // tests from saved layouts.
+    WEBVIEW2_USER_DATA_FOLDER: fs.mkdtempSync(path.join(os.tmpdir(), "forge-wv2-")),
+  },
   stdio: "ignore",
 });
 

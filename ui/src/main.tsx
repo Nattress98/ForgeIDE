@@ -5,6 +5,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { monaco } from "./monaco";
+import "./json";
 import { mark, maybeRunMeasurement, reportReady } from "./perf";
 import { activeInfo, documentComponents, documentTabs, documentsTestApi, initDocuments, openDocument } from "./documents";
 import { Explorer } from "./explorer";
@@ -255,5 +256,6 @@ Object.assign(window, {
     openDocument,
     docs: documentsTestApi,
     build: buildTestApi,
+    tokenize: (text: string, lang: string) => monaco.editor.tokenize(text, lang),
   },
 });

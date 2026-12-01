@@ -151,10 +151,33 @@ fn language_for(path: &Path) -> &'static str {
         .extension()
         .map(|e| e.to_string_lossy().to_ascii_lowercase())
         .unwrap_or_default();
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().to_ascii_lowercase())
+        .unwrap_or_default();
+    if name == "dockerfile" || name.ends_with(".dockerfile") {
+        return "dockerfile";
+    }
     match ext.as_str() {
         "cs" | "csx" | "cake" => "csharp",
+        "fs" | "fsi" | "fsx" => "fsharp",
+        "vb" => "vb",
+        "razor" | "cshtml" => "razor",
         "csproj" | "vbproj" | "fsproj" | "props" | "targets" | "slnx" | "xml" | "config"
-        | "xaml" | "resx" | "nuspec" | "projitems" | "shproj" => "xml",
+        | "xaml" | "axaml" | "resx" | "nuspec" | "projitems" | "shproj" | "manifest"
+        | "runsettings" | "ruleset" => "xml",
+        "json" | "jsonc" | "json5" => "json",
+        "ps1" | "psm1" | "psd1" => "powershell",
+        "cmd" | "bat" => "bat",
+        "sh" | "bash" => "shell",
+        "yml" | "yaml" => "yaml",
+        "ini" | "editorconfig" | "gitconfig" => "ini",
+        "md" | "markdown" => "markdown",
+        "html" | "htm" => "html",
+        "css" | "scss" | "less" => "css",
+        "js" | "mjs" | "cjs" | "jsx" => "javascript",
+        "ts" | "mts" | "cts" | "tsx" => "typescript",
+        "sql" => "sql",
         _ => "plaintext",
     }
 }

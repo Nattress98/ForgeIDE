@@ -5,14 +5,21 @@
 //   node ui/tests/screenshot.mjs <out.png> [workspace] [file-to-open] [theme]
 import { spawn, execFileSync } from "node:child_process";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 
 const [out = "forge.png", workspace, file, themeName] = process.argv.slice(2);
-const exe = path.resolve("target/release/forge.exe");
+const exe = path.resolve(process.env.FORGE_EXE ?? "target/release/forge.exe");
 const port = 9333 + Math.floor(Math.random() * 500);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const app = spawn(exe, [], {
-  env: { ...process.env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}` },
+  env: {
+    ...process.env,
+    WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
+    // Own WebView2 profile: works alongside a running Forge and isolates
+    // tests from saved layouts.
+    WEBVIEW2_USER_DATA_FOLDER: fs.mkdtempSync(path.join(os.tmpdir(), "forge-wv2-")),
+  },
   stdio: "ignore",
 });
 
@@ -53,6 +60,7 @@ try {
   if (themeName) await evaluate(`document.documentElement.dataset.theme !== ${JSON.stringify(themeName)} && document.querySelector('.topbar-right .icon-btn[title^="Toggle"]').click()`);
   if (workspace) await evaluate(`window.__forgeTest.openWorkspace(${JSON.stringify(path.resolve(workspace))})`);
   if (file) await evaluate(`window.__forgeTest.openDocument(${JSON.stringify(path.resolve(file))})`);
+  if (process.env.SHOT_EVAL) console.log(JSON.stringify(await evaluate(process.env.SHOT_EVAL)));
   if (process.env.SHOT_CLAUDE) {
     await evaluate("document.querySelector('.claude-hint button')?.click()");
     await sleep(9000);
