@@ -1,0 +1,42 @@
+name: Linux build dependencies
+description: >
+  Install the Tauri Linux build dependencies with a cached .deb download
+  directory and short apt timeouts. The hosted runners' Ubuntu mirror sometimes
+  stalls a download for minutes; apt's default is to wait rather than retry.
+inputs:
+  packages:
+    description: Space-separated apt packages.
+    required: true
+runs:
+  using: composite
+  steps:
+    - id: key
+      shell: bash
+      env:
+        PKGS: ${{ inputs.packages }}
+      run: |
+        # Package list + image + ISO week: the cache refreshes weekly so it
+        # tracks security updates instead of re-downloading them every run.
+        echo "key=apt-${ImageOS}-$(echo "$PKGS" | sha256sum | cut -c1-16)-$(date +%G-%V)" >> "$GITHUB_OUTPUT"
+        echo "dir=$HOME/apt-archives" >> "$GITHUB_OUTPUT"
+    - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.key.outputs.dir }}
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: apt-${{ env.ImageOS }}-
+    - shell: bash
+      env:
+        PKGS: ${{ inputs.packages }}
+        ARCHIVES: ${{ steps.key.outputs.dir }}
+      run: |
+        mkdir -p "$ARCHIVES/partial"
+        opts=(-o Acquire::Retries=5 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20
+              -o Dir::Cache::Archives="$ARCHIVES" -o APT::Sandbox::User=root)
+        # Skip the slow man-db rebuild that runs after every install.
+        sudo rm -f /var/lib/man-db/auto-update
+        sudo apt-get "${opts[@]}" update
+        # shellcheck disable=SC2086 # word-splitting the package list is intended
+        sudo apt-get "${opts[@]}" install -y --no-install-recommends $PKGS
+        # Leave only the .debs, readable by the runner user, for the cache save.
+        sudo rm -rf "$ARCHIVES/partial" "$ARCHIVES/lock"
+        sudo chown -R "$(id -u):$(id -g)" "$ARCHIVES"
