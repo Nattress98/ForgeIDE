@@ -454,7 +454,9 @@ pub fn start_build_with_reason(
         let mut flp = read_log(&arts.errors_log);
         flp.extend(read_log(&arts.warnings_log));
         let outcome = BuildOutcome {
-            success: code == Some(0),
+            // On Unix, dotnet can exit 0 after handling SIGTERM; a
+            // cancelled build is never a success.
+            success: code == Some(0) && !cancelled,
             exit_code: code,
             diagnostics: diagnostics::merge_authoritative(flp, streamed),
             duration: started.elapsed(),

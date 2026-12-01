@@ -147,7 +147,10 @@ pub fn short_path_exe(tool_dir: &Path) -> Option<PathBuf> {
         return Some(dest.join(exe_name));
     }
     let payload = find_dir_with(
-        &tool_dir.join(".store").join(PACKAGE_ID).join(PINNED_VERSION),
+        &tool_dir
+            .join(".store")
+            .join(PACKAGE_ID)
+            .join(PINNED_VERSION),
         &exe_name,
         6,
     )?;

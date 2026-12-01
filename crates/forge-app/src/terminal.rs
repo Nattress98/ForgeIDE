@@ -149,6 +149,7 @@ pub fn term_open_shell(
 
 /// Open (or re-attach to) the managed Claude Code session for `workspace`.
 #[tauri::command]
+#[allow(clippy::too_many_arguments)] // each arg is a field of the JS invoke payload
 pub fn claude_open(
     app: AppHandle,
     state: State<'_, TermState>,

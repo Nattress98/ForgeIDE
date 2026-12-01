@@ -38,11 +38,18 @@ let nextId = 1;
 const pending = new Map();
 let failures = 0;
 
+let exited = null;
+app.on("exit", (code, signal) => (exited = { code, signal }));
+
 async function connect() {
-  const deadline = Date.now() + 30_000;
+  // Cold WebView2 start on a fresh CI runner can be slow.
+  const deadline = Date.now() + 90_000;
+  let lastTargets = "port never answered";
   while (Date.now() < deadline) {
+    if (exited) throw new Error(`Forge exited before its page appeared: ${JSON.stringify(exited)}`);
     try {
       const pages = await (await fetch(`http://127.0.0.1:${port}/json`)).json();
+      lastTargets = JSON.stringify(pages.map((p) => `${p.type} ${p.url}`));
       const page = pages.find((p) => p.type === "page" && /tauri\.localhost/.test(p.url));
       if (page) {
         ws = new WebSocket(page.webSocketDebuggerUrl);
@@ -57,7 +64,7 @@ async function connect() {
     } catch {}
     await sleep(250);
   }
-  throw new Error("Forge page did not appear on the DevTools port");
+  throw new Error(`Forge page did not appear on the DevTools port; targets: ${lastTargets}`);
 }
 
 async function evaluate(expression) {

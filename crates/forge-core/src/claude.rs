@@ -229,7 +229,8 @@ pub fn parse_headroom_stats(body: &str) -> Option<HeadroomStats> {
 /// not up or answers something unusable.
 pub fn fetch_headroom_stats(port: u16) -> Option<HeadroomStats> {
     let t = Duration::from_secs(1);
-    let mut s = TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), t).ok()?;
+    let mut s =
+        TcpStream::connect_timeout(&SocketAddr::from((Ipv4Addr::LOCALHOST, port)), t).ok()?;
     s.set_read_timeout(Some(t)).ok()?;
     s.set_write_timeout(Some(t)).ok()?;
     write!(
@@ -1041,7 +1042,10 @@ mod tests {
         assert_eq!(s.tokens_saved, Some(1200));
         assert_eq!(s.savings_percent, Some(41.5));
         assert_eq!(s.savings_usd, Some(0.07));
-        assert_eq!(parse_headroom_stats("{}").unwrap(), HeadroomStats::default());
+        assert_eq!(
+            parse_headroom_stats("{}").unwrap(),
+            HeadroomStats::default()
+        );
         assert!(parse_headroom_stats("nope").is_none());
     }
 
