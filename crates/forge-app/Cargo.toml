@@ -12,6 +12,12 @@ publish.workspace = true
 name = "forge"
 path = "src/main.rs"
 
+[features]
+# Serve the embedded `ui/dist` bundle. Without this, Tauri loads `devUrl`
+# (the Vite dev server). `tauri dev` disables default features automatically.
+default = ["custom-protocol"]
+custom-protocol = ["tauri/custom-protocol"]
+
 [build-dependencies]
 tauri-build = { version = "2.8", features = [] }
 

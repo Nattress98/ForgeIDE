@@ -6,11 +6,33 @@ import type { monaco as Monaco } from "./monaco";
 
 type Editor = Monaco.editor.IStandaloneCodeEditor;
 
-const nextFrame = () => new Promise<number>((r) => requestAnimationFrame(r));
+let framesRendered = true;
+
+/** Waits for the next painted frame, falling back to a timer if the window is
+ * not being painted (rAF never fires), and records that it happened. */
+function nextFrame(fallbackMs = 1000): Promise<void> {
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = (rendered: boolean) => {
+      if (done) return;
+      done = true;
+      if (!rendered) framesRendered = false;
+      resolve();
+    };
+    requestAnimationFrame(() => finish(true));
+    setTimeout(() => finish(false), fallbackMs);
+  });
+}
+
+export function mark(name: string): void {
+  invoke("perf_report", { report: { phase: `mark:${name}`, uiMs: performance.now() } }).catch(() => {});
+}
 
 export async function reportReady(): Promise<void> {
   await nextFrame(); // first frame containing the editor
-  await invoke("perf_report", { report: { phase: "editor-ready", uiMs: performance.now() } });
+  await invoke("perf_report", {
+    report: { phase: "editor-ready", uiMs: performance.now(), framesRendered },
+  });
 }
 
 export async function maybeRunMeasurement(monaco: typeof Monaco, editor: Editor): Promise<void> {
@@ -22,13 +44,14 @@ export async function maybeRunMeasurement(monaco: typeof Monaco, editor: Editor)
   editor.setPosition({ lineNumber: 5_000, column: 1 });
   editor.revealLineInCenter(5_000);
   await nextFrame();
+  mark("large-model-loaded");
 
   const samples: number[] = [];
   const text = "var answer = Compute(41) + 1; // typing benchmark\n";
   for (const ch of text.repeat(4)) {
     const t0 = performance.now();
     editor.trigger("keyboard", "type", { text: ch });
-    await nextFrame();
+    await nextFrame(100);
     samples.push(performance.now() - t0);
   }
   samples.sort((a, b) => a - b);
@@ -38,6 +61,7 @@ export async function maybeRunMeasurement(monaco: typeof Monaco, editor: Editor)
     report: {
       phase: "typing",
       uiMs: performance.now(),
+      framesRendered,
       keystrokes: samples.length,
       typingP50Ms: pct(0.5),
       typingP95Ms: pct(0.95),

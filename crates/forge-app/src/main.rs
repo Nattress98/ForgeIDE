@@ -18,6 +18,10 @@ fn main() {
 
     tauri::Builder::default()
         .manage(perf)
+        .setup(|app| {
+            perf::start_watchdog(app.handle());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             ui_log,
             perf::perf_config,

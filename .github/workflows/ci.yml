@@ -96,17 +96,20 @@ jobs:
       - run: cargo build --release -p forge-app --locked
       - name: Measure (3 runs)
         shell: bash
+        # Forge's measure mode has its own 90 s deadline and always exits,
+        # writing a partial report (incomplete: true) if the benchmark stalls.
         run: |
           mkdir -p perf
           bin=target/release/forge
           [ "$RUNNER_OS" = "Windows" ] && bin=target/release/forge.exe
           for i in 1 2 3; do
             if [ "$RUNNER_OS" = "Linux" ]; then
-              FORGE_MEASURE="perf/run$i.json" timeout 120 xvfb-run -a "$bin" || echo "run $i failed"
+              # Known WebKitGTK blank-window workaround without GPU/DMA-BUF.
+              WEBKIT_DISABLE_DMABUF_RENDERER=1 FORGE_MEASURE="perf/run$i.json" xvfb-run -a "$bin" || echo "run $i exited with $?"
             else
-              FORGE_MEASURE="perf/run$i.json" timeout 120 "$bin" || echo "run $i failed"
+              FORGE_MEASURE="perf/run$i.json" "$bin" || echo "run $i exited with $?"
             fi
-            cat "perf/run$i.json" 2>/dev/null || true
+            cat "perf/run$i.json" 2>/dev/null || echo "run $i: no report"
           done
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

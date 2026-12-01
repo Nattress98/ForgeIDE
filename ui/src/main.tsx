@@ -1,8 +1,11 @@
 import { createDockview, themeDark, type DockviewApi, type IContentRenderer } from "dockview-core";
 import { render } from "solid-js/web";
 import { monaco } from "./monaco";
-import { maybeRunMeasurement, reportReady } from "./perf";
+import { mark, maybeRunMeasurement, reportReady } from "./perf";
 import "./styles.css";
+
+// Records whether the embedded bundle or a dev server is being measured.
+mark(`ui-modules-loaded (${location.origin})`);
 
 const LAYOUT_KEY = "forge.layout.v1";
 
@@ -36,6 +39,7 @@ function editorPanel(): IContentRenderer {
           fontSize: 13,
           minimap: { enabled: false },
         });
+        mark("editor-created");
         await reportReady();
         await maybeRunMeasurement(monaco, editor);
       });
