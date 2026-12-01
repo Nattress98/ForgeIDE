@@ -1,0 +1,254 @@
+//! Integrated terminal and the managed Claude Code session (brief §11).
+//!
+//! Sessions live in the Rust core and outlive their panels: closing a panel
+//! only detaches it (`term_detach`); reopening attaches again and replays
+//! recent output. Only `term_close` (or the process exiting) ends a session.
+//! Output goes to xterm.js as raw bytes over a Tauri `Channel`.
+
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use forge_core::claude::{
+    ClaudeLaunch, ClaudeSession, ClaudeState, HookTransport, find_claude, new_session_uuid,
+};
+use forge_core::term::{SessionId, TerminalManager, TerminalProfile, default_shell};
+use serde::Serialize;
+use tauri::ipc::{Channel, InvokeResponseBody};
+use tauri::{AppHandle, Manager, State};
+
+/// How long a graceful Claude stop may take before the tree is killed.
+const CLAUDE_STOP_TIMEOUT: Duration = Duration::from_secs(5);
+
+#[derive(Default)]
+pub struct TermState {
+    manager: TerminalManager,
+    /// The managed Claude session (at most one per window for now).
+    claude: Mutex<Option<ClaudeSession>>,
+    /// Attachments: token -> stop flag of its forwarding thread.
+    attachments: Mutex<HashMap<u32, Arc<AtomicBool>>>,
+    next_token: AtomicU32,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Opened {
+    session: u64,
+    attachment: u32,
+}
+
+/// `Starting` | `Running` | `AwaitingInput` | `Exited`.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct StateDto {
+    state: &'static str,
+    exit_code: Option<u32>,
+}
+
+impl From<ClaudeState> for StateDto {
+    fn from(s: ClaudeState) -> Self {
+        match s {
+            ClaudeState::Starting => StateDto {
+                state: "starting",
+                exit_code: None,
+            },
+            ClaudeState::Running => StateDto {
+                state: "running",
+                exit_code: None,
+            },
+            ClaudeState::AwaitingInput => StateDto {
+                state: "awaitingInput",
+                exit_code: None,
+            },
+            ClaudeState::Exited(c) => StateDto {
+                state: "exited",
+                exit_code: Some(c),
+            },
+        }
+    }
+}
+
+fn attach(
+    state: &TermState,
+    id: SessionId,
+    on_data: Channel<InvokeResponseBody>,
+) -> Result<u32, String> {
+    let sub = state.manager.subscribe(id).map_err(|e| e.to_string())?;
+    let token = state.next_token.fetch_add(1, Ordering::SeqCst) + 1;
+    let stop = Arc::new(AtomicBool::new(false));
+    state
+        .attachments
+        .lock()
+        .map_err(|e| e.to_string())?
+        .insert(token, stop.clone());
+    std::thread::spawn(move || {
+        if !sub.replay.is_empty() && on_data.send(InvokeResponseBody::Raw(sub.replay)).is_err() {
+            return;
+        }
+        while !stop.load(Ordering::SeqCst) {
+            match sub.rx.recv_timeout(Duration::from_millis(250)) {
+                Ok(chunk) => {
+                    if on_data.send(InvokeResponseBody::Raw(chunk)).is_err() {
+                        return;
+                    }
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+        }
+    });
+    Ok(token)
+}
+
+/// Open a shell terminal in `cwd`.
+#[tauri::command]
+pub fn term_open_shell(
+    state: State<'_, TermState>,
+    cwd: String,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<InvokeResponseBody>,
+) -> Result<Opened, String> {
+    let profile = TerminalProfile::Command {
+        program: default_shell(),
+        args: vec![],
+        env: vec![],
+    };
+    let id = state
+        .manager
+        .spawn(profile, &PathBuf::from(cwd), cols.max(2), rows.max(2))
+        .map_err(|e| e.to_string())?;
+    let attachment = attach(&state, id, on_data)?;
+    Ok(Opened {
+        session: id.0,
+        attachment,
+    })
+}
+
+/// Open (or re-attach to) the managed Claude Code session for `workspace`.
+#[tauri::command]
+pub fn claude_open(
+    app: AppHandle,
+    state: State<'_, TermState>,
+    workspace: String,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<InvokeResponseBody>,
+    on_state: Channel<StateDto>,
+) -> Result<Opened, String> {
+    let mut slot = state.claude.lock().map_err(|e| e.to_string())?;
+    // Re-attach if a live session exists.
+    if let Some(s) = slot.as_ref()
+        && s.terminal().exit_status().is_none()
+    {
+        let _ = on_state.send(s.state().into());
+        let attachment = attach(&state, s.terminal_id(), on_data)?;
+        return Ok(Opened {
+            session: s.terminal_id().0,
+            attachment,
+        });
+    }
+    let claude_path = find_claude().map_err(|e| e.to_string())?;
+    let state_dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|e| e.to_string())?
+        .join("claude");
+    let launch = ClaudeLaunch {
+        claude_path,
+        workspace: PathBuf::from(workspace),
+        session_id: new_session_uuid().map_err(|e| e.to_string())?,
+        resume: false,
+        state_dir,
+        transport: HookTransport::Http,
+        cols: cols.max(2),
+        rows: rows.max(2),
+    };
+    let (session, states) =
+        ClaudeSession::start(&state.manager, launch).map_err(|e| e.to_string())?;
+    std::thread::spawn(move || {
+        for s in states {
+            if on_state.send(s.into()).is_err() {
+                break;
+            }
+        }
+    });
+    let id = session.terminal_id();
+    *slot = Some(session);
+    drop(slot);
+    let attachment = attach(&state, id, on_data)?;
+    Ok(Opened {
+        session: id.0,
+        attachment,
+    })
+}
+
+/// Keystrokes from xterm.js. Claude input also feeds its interrupt detector.
+#[tauri::command]
+pub fn term_write(state: State<'_, TermState>, session: u64, data: String) -> Result<(), String> {
+    let id = SessionId(session);
+    if let Some(c) = state.claude.lock().map_err(|e| e.to_string())?.as_ref()
+        && c.terminal_id() == id
+    {
+        return c.write(data.as_bytes()).map_err(|e| e.to_string());
+    }
+    state
+        .manager
+        .write(id, data.as_bytes())
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn term_resize(
+    state: State<'_, TermState>,
+    session: u64,
+    cols: u16,
+    rows: u16,
+) -> Result<(), String> {
+    state
+        .manager
+        .resize(SessionId(session), cols.max(2), rows.max(2))
+        .map_err(|e| e.to_string())
+}
+
+/// Panel closed: stop forwarding output; the session keeps running.
+#[tauri::command]
+pub fn term_detach(state: State<'_, TermState>, attachment: u32) {
+    if let Some(stop) = state
+        .attachments
+        .lock()
+        .expect("attachments lock")
+        .remove(&attachment)
+    {
+        stop.store(true, Ordering::SeqCst);
+    }
+}
+
+/// End a session. Claude is stopped gracefully (Ctrl+C twice, then kill).
+#[tauri::command]
+pub async fn term_close(state: State<'_, TermState>, session: u64) -> Result<(), String> {
+    let id = SessionId(session);
+    let claude = {
+        let mut slot = state.claude.lock().map_err(|e| e.to_string())?;
+        if slot.as_ref().is_some_and(|c| c.terminal_id() == id) {
+            slot.take()
+        } else {
+            None
+        }
+    };
+    match claude {
+        Some(c) => {
+            tauri::async_runtime::spawn_blocking(move || c.stop(CLAUDE_STOP_TIMEOUT))
+                .await
+                .map_err(|e| e.to_string())?;
+        }
+        None => {
+            let _ = state.manager.kill(id);
+        }
+    }
+    state.manager.remove(id);
+    Ok(())
+}

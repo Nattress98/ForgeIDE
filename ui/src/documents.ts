@@ -10,6 +10,22 @@ import { ask } from "@tauri-apps/plugin-dialog";
 import type { DockviewApi, IContentRenderer, ITabRenderer, DockviewPanelApi } from "dockview-core";
 import { monaco } from "./monaco";
 import { ipc, type EditDto, type ExternalChange } from "./ipc";
+import { createSignal } from "solid-js";
+import { editorOptions } from "./theme";
+import { iconEl } from "./icons";
+import { iconElement } from "./icon";
+
+/** What the status bar shows for the focused editor. */
+export interface ActiveInfo {
+  path: string;
+  line: number;
+  column: number;
+  languageId: string;
+  encoding: string;
+  lineEnding: string;
+  indent: string;
+}
+export const [activeInfo, setActiveInfo] = createSignal<ActiveInfo | null>(null);
 
 interface OpenDoc {
   id: number;
@@ -25,6 +41,9 @@ interface OpenDoc {
   refresh: Set<() => void>;
   /** Editors currently showing this document. */
   editors: Set<monaco.editor.IStandaloneCodeEditor>;
+  /** Status-bar labels from the core (e.g. "UTF-8 with BOM", "CRLF"). */
+  encoding: string;
+  lineEnding: string;
 }
 
 const docs = new Map<number, OpenDoc>();
@@ -159,13 +178,24 @@ function documentPanel(): IContentRenderer {
       doc = docs.get((params.params as { docId: number }).docId);
       if (!doc) return;
       const d = doc;
-      editor = monaco.editor.create(host, {
-        model: d.model,
-        theme: "vs-dark",
-        automaticLayout: true,
-        fontSize: 13,
-        minimap: { enabled: false },
-      });
+      editor = monaco.editor.create(host, { ...editorOptions, model: d.model });
+      const ed = editor;
+      const report = () => {
+        const pos = ed.getPosition();
+        const o = d.model.getOptions();
+        setActiveInfo({
+          path: d.path,
+          line: pos?.lineNumber ?? 1,
+          column: pos?.column ?? 1,
+          languageId: d.model.getLanguageId(),
+          encoding: d.encoding,
+          lineEnding: d.lineEnding,
+          indent: o.insertSpaces ? `Spaces: ${o.tabSize}` : `Tab size: ${o.tabSize}`,
+        });
+      };
+      ed.onDidChangeCursorPosition(report);
+      ed.onDidFocusEditorText(report);
+      params.api.onDidActiveChange((e) => e.isActive && report());
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void saveDocument(d));
       render = () => {
         params.api.setTitle(d.name + (d.deleted ? " (deleted)" : "") + (d.dirty ? " ●" : ""));
@@ -206,7 +236,7 @@ function diffPanel(): IContentRenderer {
       const doc = docs.get(docId);
       if (!doc) return;
       original = monaco.editor.createModel(disk, doc.model.getLanguageId());
-      diff = monaco.editor.createDiffEditor(element, { theme: "vs-dark", automaticLayout: true, readOnly: false });
+      diff = monaco.editor.createDiffEditor(element, { ...editorOptions, readOnly: false });
       // The right side is the live document model: edits there are real edits.
       diff.setModel({ original, modified: doc.model });
     },
@@ -221,18 +251,29 @@ function diffPanel(): IContentRenderer {
 function documentTab(): ITabRenderer {
   const element = document.createElement("div");
   element.className = "doc-tab";
+  let icon: HTMLElement = document.createElement("span");
   const label = document.createElement("span");
-  const close = document.createElement("span");
-  close.className = "doc-tab-close";
-  close.textContent = "×";
-  element.append(label, close);
+  label.className = "doc-tab-label";
+  const close = iconElement("x", "doc-tab-close");
+  close.title = "Close";
+  element.append(icon, label, close);
   return {
     element,
     init(params) {
       const api: DockviewPanelApi = params.api;
       const docId = (params.params as { docId: number }).docId;
-      label.textContent = api.title ?? "";
-      api.onDidTitleChange((e) => (label.textContent = e.title));
+      // Titles end with " ●" when dirty: show a dot in place of the close icon.
+      const setTitle = (title: string) => {
+        const dirty = title.endsWith(" ●");
+        const name = dirty ? title.slice(0, -2) : title;
+        label.textContent = name;
+        element.classList.toggle("dirty", dirty);
+        const next = iconEl(name.replace(/ \(deleted\)$/, ""));
+        icon.replaceWith(next);
+        icon = next;
+      };
+      setTitle(api.title ?? "");
+      api.onDidTitleChange((e) => setTitle(e.title));
       close.onclick = async (ev) => {
         ev.stopPropagation();
         const doc = docs.get(docId);
@@ -390,6 +431,8 @@ export async function openDocument(path: string, at?: Reveal): Promise<void> {
       suppress: false,
       refresh: new Set(),
       editors: new Set(),
+      encoding: d.encoding,
+      lineEnding: d.lineEnding,
     };
     const created = doc;
     model.onDidChangeContent((e) => onUserEdit(created, e));
@@ -398,14 +441,21 @@ export async function openDocument(path: string, at?: Reveal): Promise<void> {
     byPath.set(d.path, d.id);
     applyMarkers(doc);
   }
+  // Open in the editor area: next to other documents or the start page, or to
+  // the right of the Solution Explorer if the editor area is empty.
   const anchor = dock.panels.find((p) => p.id.startsWith("doc:") || p.id === "welcome");
+  const side = dock.getPanel("solution");
   dock.addPanel({
     id: panelId(doc.id),
     component: "document",
     tabComponent: "document",
     title: doc.name,
     params: { docId: doc.id },
-    position: anchor ? { referencePanel: anchor.id, direction: "within" } : undefined,
+    position: anchor
+      ? { referencePanel: anchor.id, direction: "within" }
+      : side
+        ? { referencePanel: side.id, direction: "right" }
+        : undefined,
   });
   reveal(doc, at);
 }

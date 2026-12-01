@@ -4,6 +4,7 @@
 mod buildrun;
 mod docs;
 mod perf;
+mod terminal;
 mod workspace;
 
 use std::time::Instant;
@@ -24,6 +25,7 @@ fn main() {
         .manage(perf)
         .manage(docs::DocState::default())
         .manage(buildrun::ProcState::default())
+        .manage(terminal::TermState::default())
         .setup(|app| {
             perf::start_watchdog(app.handle());
             workspace::prewarm_toolchain();
@@ -35,6 +37,7 @@ fn main() {
             perf::perf_report,
             workspace::open_workspace,
             workspace::list_dir,
+            workspace::search_files,
             docs::doc_open,
             docs::doc_edit,
             docs::doc_set_text,
@@ -47,6 +50,12 @@ fn main() {
             buildrun::run_start,
             buildrun::proc_cancel,
             buildrun::launch_profiles,
+            terminal::term_open_shell,
+            terminal::claude_open,
+            terminal::term_write,
+            terminal::term_resize,
+            terminal::term_detach,
+            terminal::term_close,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Forge");

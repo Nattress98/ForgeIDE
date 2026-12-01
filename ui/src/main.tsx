@@ -1,122 +1,120 @@
-import { createDockview, themeDark, type DockviewApi, type IContentRenderer } from "dockview-core";
+import "./vendor/dockview.css";
+import { createDockview, type AddPanelOptions, type DockviewApi, type IContentRenderer } from "dockview-core";
+import { invoke } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
 import { monaco } from "./monaco";
 import { mark, maybeRunMeasurement, reportReady } from "./perf";
-import { documentComponents, documentTabs, documentsTestApi, initDocuments, openDocument } from "./documents";
+import { activeInfo, documentComponents, documentTabs, documentsTestApi, initDocuments, openDocument } from "./documents";
 import { Explorer } from "./explorer";
 import { ipc, type TreeNode, type Workspace } from "./ipc";
 import {
   OutputPanel,
   ProblemsPanel,
-  configuration,
+  buildTestApi,
   running,
-  setConfiguration,
   setPanelActivator,
   setStartupProject,
   startBuild,
   startRun,
   startupProject,
   stop,
-  buildTestApi,
 } from "./buildui";
+import { claudePanel, setTerminalWorkspace, shellPanel } from "./terminal";
+import { ActivityBar, StatusBar, TopBar, type ShellActions } from "./shell";
+import { applyTheme, editorOptions, theme } from "./theme";
+import { Icon } from "./icon";
 import "./styles.css";
 
 // Records whether the embedded bundle or a dev server is being measured.
 mark(`ui-modules-loaded (${location.origin})`);
 
-const LAYOUT_KEY = "forge.layout.v3";
-
-const WELCOME = `// Welcome to Forge.
-//
-// Open a folder or a .sln / .slnx with the toolbar above.
-// Files open in tabs; Ctrl+S saves. Changes made on disk (e.g. by Claude Code,
-// git or another editor) reload automatically when you have no unsaved edits,
-// and show a conflict prompt when you do.
-`;
+const LAYOUT_KEY = "forge.layout.v4";
 
 const [workspace, setWorkspace] = createSignal<Workspace>();
 const [status, setStatus] = createSignal("");
+const [activePanel, setActivePanel] = createSignal<string>();
+setTerminalWorkspace(() => workspace()?.root);
+applyTheme(theme());
 
-async function openWorkspace(directory: boolean) {
-  const picked = await open(
-    directory
-      ? { directory: true, title: "Open folder" }
-      : { title: "Open solution", filters: [{ name: "Solutions", extensions: ["sln", "slnx"] }] },
-  );
-  if (typeof picked !== "string") return;
-  setStatus(`Loading ${picked}…`);
-  try {
-    const ws = await ipc.openWorkspace(picked);
-    setWorkspace(ws);
-    setStartupProject(firstRunnable(ws.tree));
-    setStatus("");
-  } catch (e) {
-    setWorkspace(undefined);
-    setStatus(`Could not open ${picked}: ${e}`);
-  }
-}
-
-/** First project in the tree (default startup project). */
-function firstRunnable(n: TreeNode): string | null {
+function firstProject(n: TreeNode): string | null {
   if (n.kind === "project" && n.path && !n.missing) return n.path;
   for (const c of n.children) {
-    const p = firstRunnable(c);
+    const p = firstProject(c);
     if (p) return p;
   }
   return null;
 }
 
-/** Build the solution if there is one, else the startup project. */
-const buildTarget = () => workspace()?.solution ?? startupProject();
-const shortName = (p: string | null) => (p ? (p.split(/[\\/]/).pop() ?? p).replace(/\.\w+proj$/, "") : "none");
+async function loadWorkspace(path: string) {
+  setStatus(`Loading ${path}…`);
+  try {
+    const ws = await ipc.openWorkspace(path);
+    setWorkspace(ws);
+    setStartupProject(firstProject(ws.tree));
+    setStatus("");
+    return ws;
+  } catch (e) {
+    setStatus(`Could not open ${path}: ${e}`);
+    throw e;
+  }
+}
 
-function Toolbar() {
+async function pickWorkspace(directory: boolean) {
+  const picked = await open(
+    directory
+      ? { directory: true, title: "Open folder" }
+      : { title: "Open solution", filters: [{ name: "Solutions", extensions: ["sln", "slnx"] }] },
+  );
+  if (typeof picked === "string") await loadWorkspace(picked).catch(() => {});
+}
+
+// ------------------------------------------------------------------ panels
+
+function solidPanel(view: () => unknown): IContentRenderer {
+  const element = document.createElement("div");
+  element.className = "panel-solid";
+  return { element, init: () => void render(() => view() as never, element) };
+}
+
+function StartPage() {
   return (
-    <div class="toolbar">
-      <span class="brand">Forge</span>
-      <button onClick={() => void openWorkspace(true)}>Open Folder…</button>
-      <button onClick={() => void openWorkspace(false)}>Open Solution…</button>
-      <span class="sep" />
-      <select value={configuration()} onChange={(e) => setConfiguration(e.currentTarget.value)}>
-        <option>Debug</option>
-        <option>Release</option>
-      </select>
-      <button disabled={!buildTarget() || !!running()} onClick={() => void startBuild(buildTarget()!)}>
-        Build
-      </button>
-      <button
-        disabled={!startupProject() || !!running()}
-        onClick={() => void startRun(startupProject()!)}
-        title="Run the startup project (click a project in Solution Explorer to choose)"
-      >
-        ▶ Run {shortName(startupProject())}
-      </button>
-      <button disabled={!running()} onClick={stop}>
-        ■ Stop
-      </button>
-      <span class="status">{status()}</span>
+    <div class="start-page">
+      <div class="start-logo">Forge</div>
+      <div class="start-sub">A lightweight IDE for .NET</div>
+      <div class="start-actions">
+        <button class="primary" onClick={() => void pickWorkspace(false)}>
+          <Icon name="layers" /> Open a solution
+        </button>
+        <button onClick={() => void pickWorkspace(true)}>
+          <Icon name="folder-open" /> Open a folder
+        </button>
+      </div>
+      <div class="start-keys">
+        <div><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> Build</div>
+        <div><kbd>Ctrl</kbd>+<kbd>F5</kbd> Run startup project</div>
+        <div><kbd>Ctrl</kbd>+<kbd>P</kbd> Search files</div>
+        <div><kbd>Ctrl</kbd>+<kbd>S</kbd> Save</div>
+      </div>
     </div>
   );
 }
 
+/** Start page. In S1 measure mode it hosts a Monaco editor instead, so the
+ * harness measures time to the first painted editor frame. */
 function welcomePanel(): IContentRenderer {
   const element = document.createElement("div");
-  element.className = "doc-editor";
+  element.className = "panel-solid";
   return {
     element,
     init() {
-      // Defer until dockview has attached and sized the element.
-      queueMicrotask(async () => {
-        const editor = monaco.editor.create(element, {
-          value: WELCOME,
-          language: "csharp",
-          theme: "vs-dark",
-          automaticLayout: true,
-          fontSize: 13,
-          minimap: { enabled: false },
-        });
+      render(() => <StartPage />, element);
+      void invoke<{ measure: boolean }>("perf_config").then(async (c) => {
+        if (!c.measure) return;
+        element.replaceChildren();
+        element.className = "doc-editor";
+        const editor = monaco.editor.create(element, { ...editorOptions, value: "// S1 measurement\n", language: "csharp" });
         mark("editor-created");
         await reportReady();
         await maybeRunMeasurement(monaco, editor);
@@ -125,53 +123,87 @@ function welcomePanel(): IContentRenderer {
   };
 }
 
-function solidPanel(view: () => unknown): IContentRenderer {
-  const element = document.createElement("div");
-  element.className = "panel-solid";
-  return {
-    element,
-    init() {
-      render(() => view() as never, element);
-    },
-  };
+const placeholder = (text: string) => () => solidPanel(() => <div class="placeholder centered">{text}</div>);
+
+const PANELS: Record<string, { title: string; component: string; position?: (api: DockviewApi) => AddPanelOptions["position"] }> = {
+  welcome: { title: "Start", component: "welcome" },
+  solution: { title: "Solution", component: "solution", position: () => ({ direction: "left" }) },
+  git: { title: "Git", component: "git" },
+  terminal: { title: "Terminal", component: "terminal", position: () => ({ direction: "below" }) },
+  output: { title: "Output", component: "output" },
+  problems: { title: "Problems", component: "problems" },
+  claude: { title: "Claude", component: "claude", position: () => ({ direction: "right" }) },
+};
+
+/** Siblings that share a group with each panel by default. */
+const GROUP_OF: Record<string, string[]> = {
+  solution: ["git"],
+  git: ["solution"],
+  terminal: ["output", "problems"],
+  output: ["terminal", "problems"],
+  problems: ["terminal", "output"],
+};
+
+function showPanel(api: DockviewApi, id: string) {
+  const existing = api.getPanel(id);
+  if (existing) {
+    existing.api.setActive();
+  } else {
+    const def = PANELS[id];
+    const sibling = (GROUP_OF[id] ?? []).map((s) => api.getPanel(s)).find(Boolean);
+    api.addPanel({
+      id,
+      component: def.component,
+      title: def.title,
+      position: sibling ? { referencePanel: sibling.id, direction: "within" } : def.position?.(api),
+    });
+  }
+  setActivePanel(id);
+  if (id === "solution") setTimeout(() => document.getElementById("explorer-search")?.focus(), 0);
 }
 
 function defaultLayout(api: DockviewApi) {
-  api.addPanel({ id: "welcome", component: "welcome", title: "Welcome" });
-  api.addPanel({
-    id: "explorer",
-    component: "explorer",
-    title: "Solution Explorer",
-    position: { referencePanel: "welcome", direction: "left" },
-    initialWidth: 280,
-  });
-  api.addPanel({
-    id: "output",
-    component: "output",
-    title: "Output",
-    position: { referencePanel: "welcome", direction: "below" },
-    initialHeight: 180,
-  });
-  api.addPanel({
-    id: "problems",
-    component: "problems",
-    title: "Problems",
-    position: { referencePanel: "output", direction: "within" },
-  });
+  api.addPanel({ id: "welcome", component: "welcome", title: "Start" });
+  api.addPanel({ id: "solution", component: "solution", title: "Solution", position: { referencePanel: "welcome", direction: "left" }, initialWidth: 300 });
+  api.addPanel({ id: "git", component: "git", title: "Git", position: { referencePanel: "solution", direction: "within" }, inactive: true });
+  api.addPanel({ id: "claude", component: "claude", title: "Claude", position: { referencePanel: "welcome", direction: "right" }, initialWidth: 460 });
+  api.addPanel({ id: "terminal", component: "terminal", title: "Terminal", position: { referencePanel: "welcome", direction: "below" }, initialHeight: 230 });
+  api.addPanel({ id: "output", component: "output", title: "Output", position: { referencePanel: "terminal", direction: "within" } });
+  api.addPanel({ id: "problems", component: "problems", title: "Problems", position: { referencePanel: "terminal", direction: "within" }, inactive: true });
 }
 
-render(() => <Toolbar />, document.getElementById("toolbar")!);
+// ------------------------------------------------------------------ shell
 
-const api = createDockview(document.getElementById("dock")!, {
-  theme: themeDark,
+let api!: DockviewApi;
+const actions: ShellActions = {
+  openWorkspace: (dir) => void pickWorkspace(dir),
+  showPanel: (id) => showPanel(api, id),
+  saveActive: () => {
+    const p = activeInfo()?.path;
+    if (p) void documentsTestApi.save(p);
+  },
+};
+
+render(() => <TopBar workspace={workspace} status={status} actions={actions} />, document.getElementById("topbar")!);
+render(() => <ActivityBar active={activePanel} actions={actions} />, document.getElementById("activity")!);
+render(() => <StatusBar workspace={workspace} />, document.getElementById("statusbar")!);
+
+api = createDockview(document.getElementById("dock")!, {
+  theme: { name: "forge", className: "forge-dock" },
   createComponent: (options) => {
     const doc = documentComponents[options.name as keyof typeof documentComponents];
     if (doc) return doc();
     switch (options.name) {
       case "welcome":
         return welcomePanel();
-      case "explorer":
-        return solidPanel(() => <Explorer workspace={workspace} status={status} />);
+      case "solution":
+        return solidPanel(() => <Explorer workspace={workspace} status={status} onOpen={(d) => void pickWorkspace(d)} />);
+      case "git":
+        return placeholder("Git integration arrives in a later slice (status, diff, stage, commit, branches).")();
+      case "terminal":
+        return shellPanel();
+      case "claude":
+        return claudePanel();
       case "problems":
         return solidPanel(() => <ProblemsPanel />);
       default:
@@ -182,6 +214,7 @@ const api = createDockview(document.getElementById("dock")!, {
 });
 initDocuments(api);
 setPanelActivator((id) => api.getPanel(id)?.api.setActive());
+api.onDidActivePanelChange((e) => e.panel && PANELS[e.panel.id] && setActivePanel(e.panel.id));
 
 const saved = localStorage.getItem(LAYOUT_KEY);
 try {
@@ -189,21 +222,36 @@ try {
   else defaultLayout(api);
   // Document buffers don't survive a restart; drop their restored panels.
   for (const p of [...api.panels]) if (/^(doc|diff):/.test(p.id)) p.api.close();
-  if (!api.getPanel("welcome")) defaultLayout(api);
+  if (!api.getPanel("welcome") && !api.panels.some((p) => p.id.startsWith("doc:"))) showPanel(api, "welcome");
 } catch {
   api.clear();
   defaultLayout(api);
 }
 api.onDidLayoutChange(() => localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON())));
 
+// VS-style global shortcuts.
+window.addEventListener("keydown", (e) => {
+  const ctrl = e.ctrlKey || e.metaKey;
+  const buildTarget = workspace()?.solution ?? startupProject();
+  if (ctrl && e.shiftKey && e.key.toLowerCase() === "b" && buildTarget) {
+    e.preventDefault();
+    void startBuild(buildTarget);
+  } else if (ctrl && e.key === "F5" && startupProject() && !running()) {
+    e.preventDefault();
+    void startRun(startupProject()!);
+  } else if (e.shiftKey && e.key === "F5" && running()) {
+    e.preventDefault();
+    stop();
+  } else if (ctrl && !e.shiftKey && e.key.toLowerCase() === "p") {
+    e.preventDefault();
+    showPanel(api, "solution");
+  }
+});
+
 // End-to-end test hooks (ui/tests/smoke.mjs drives these over CDP).
 Object.assign(window, {
   __forgeTest: {
-    openWorkspace: async (path: string) => {
-      const ws = await ipc.openWorkspace(path);
-      setWorkspace(ws);
-      return ws;
-    },
+    openWorkspace: loadWorkspace,
     openDocument,
     docs: documentsTestApi,
     build: buildTestApi,

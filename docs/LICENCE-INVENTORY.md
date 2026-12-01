@@ -22,7 +22,10 @@ Distribution key:
 | CodeMirror 6 (fallback only) | 6.44.2 | MIT | R | `@codemirror/lsp-client` archived 2026-04; not used |
 | dockview-core | 8.11.0 | MIT | R | **Exclude `dockview-enterprise` (proprietary)** |
 | SolidJS | current | MIT | R | |
-| xterm.js + addons | 6.0.0 | MIT | R | |
+| xterm.js (@xterm/xterm) + @xterm/addon-fit | 6.0.0 / 0.11.0 | MIT | V* | npm metadata |
+| lucide-static (UI icons, per-icon SVG imports) | 1.85.0 | ISC | V* | Only imported icons are bundled |
+| dockview.css (vendored from npm `dockview` 8.11.0) | 8.11.0 | MIT | V* | `ui/src/vendor/dockview.css`, unmodified, with licence header (dockview-core ships no CSS) |
+| @tauri-apps/plugin-dialog / tauri-plugin-dialog | 2.9.0 | MIT OR Apache-2.0 | V* | Open Folder/Solution pickers |
 | portable-pty | 0.9.0 | MIT | R | Last release 2025-02; maintenance to monitor |
 | conpty.dll / OpenConsole.exe (Windows Terminal) | — | MIT | ? | Confirm redistributable build artefacts and NOTICE |
 | ropey (rope buffer) | — | MIT | ? | |

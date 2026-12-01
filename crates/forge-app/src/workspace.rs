@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use forge_core::discovery::{CandidateKind, discover};
+use forge_core::fssync::normalize_path;
 use forge_core::project::{Os, Tier, read_project_static, support_tier};
 use forge_core::solution::{Solution, SolutionNode};
 use forge_core::toolchain::{self, DotnetStatus, Toolchain};
@@ -230,7 +231,9 @@ pub async fn open_workspace(
     state: State<'_, DocState>,
     path: String,
 ) -> Result<WorkspaceDto, String> {
-    let p = PathBuf::from(&path);
+    // Canonical paths (no 8.3 short names, no \\?\ prefix) so they match the
+    // document and watcher paths the UI compares against.
+    let p = normalize_path(Path::new(&path));
     let (root, solution, tree, tc) = tauri::async_runtime::spawn_blocking(move || {
         let tc = toolchain();
         load(&p, tc).map(|(r, s, t)| (r, s, t, tc))
@@ -272,4 +275,75 @@ pub fn list_dir(path: String) -> Result<Vec<DirEntry>, String> {
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     Ok(out)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FileHit {
+    name: String,
+    path: String,
+    /// Path relative to the workspace root, for display.
+    relative: String,
+}
+
+/// Case-insensitive file-name search under `root` (hidden build/VCS folders
+/// skipped). Name-prefix matches rank first. At most `limit` results.
+#[tauri::command]
+pub async fn search_files(
+    root: String,
+    query: String,
+    limit: Option<usize>,
+) -> Result<Vec<FileHit>, String> {
+    let limit = limit.unwrap_or(200);
+    tauri::async_runtime::spawn_blocking(move || {
+        let q = query.to_lowercase();
+        let root = PathBuf::from(root);
+        let mut hits: Vec<(bool, FileHit)> = Vec::new();
+        let mut pending = vec![root.clone()];
+        let mut scanned = 0usize;
+        while let Some(dir) = pending.pop() {
+            let Ok(rd) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for e in rd.flatten() {
+                scanned += 1;
+                if scanned > 200_000 {
+                    break;
+                }
+                let name = e.file_name().to_string_lossy().into_owned();
+                let Ok(ft) = e.file_type() else { continue };
+                if ft.is_dir() {
+                    if !HIDDEN_DIRS.iter().any(|h| h.eq_ignore_ascii_case(&name)) {
+                        pending.push(e.path());
+                    }
+                    continue;
+                }
+                let lower = name.to_lowercase();
+                if lower.contains(&q) {
+                    let path = e.path();
+                    let relative = path
+                        .strip_prefix(&root)
+                        .unwrap_or(&path)
+                        .display()
+                        .to_string();
+                    hits.push((
+                        lower.starts_with(&q),
+                        FileHit {
+                            name,
+                            path: path.display().to_string(),
+                            relative,
+                        },
+                    ));
+                }
+            }
+        }
+        hits.sort_by(|a, b| {
+            b.0.cmp(&a.0)
+                .then_with(|| a.1.relative.len().cmp(&b.1.relative.len()))
+        });
+        hits.truncate(limit);
+        hits.into_iter().map(|(_, h)| h).collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
 }

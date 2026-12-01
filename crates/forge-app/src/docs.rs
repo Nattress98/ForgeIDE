@@ -16,7 +16,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use forge_core::documents::{
-    DiskChange, DiskState, DocError, Document, Position, Range, TextEdit, line_diff_edits,
+    DiskChange, DiskState, DocError, Document, Encoding, LineEnding, Position, Range, TextEdit,
+    line_diff_edits,
 };
 use forge_core::fssync::{
     FsEvent, ReconcileTask, Reconciler, WatcherConfig, WorkspaceWatcher, normalize_path,
@@ -101,6 +102,9 @@ pub struct DocDto {
     language_id: String,
     dirty: bool,
     deleted: bool,
+    /// Status-bar labels, e.g. `UTF-8 with BOM` / `CRLF`.
+    encoding: &'static str,
+    line_ending: &'static str,
 }
 
 /// Payload of the `doc-external` event.
@@ -199,6 +203,16 @@ pub fn doc_open(state: State<'_, DocState>, path: String) -> Result<DocDto, Stri
         language_id: d.language_id().to_string(),
         dirty: d.is_dirty(),
         deleted: matches!(d.disk(), DiskState::Deleted),
+        encoding: match d.encoding() {
+            Encoding::Utf8 => "UTF-8",
+            Encoding::Utf8Bom => "UTF-8 with BOM",
+            Encoding::Utf16Le => "UTF-16 LE",
+            Encoding::Utf16Be => "UTF-16 BE",
+        },
+        line_ending: match d.line_ending() {
+            LineEnding::Lf => "LF",
+            LineEnding::CrLf => "CRLF",
+        },
     })
 }
 

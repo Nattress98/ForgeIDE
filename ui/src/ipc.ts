@@ -48,6 +48,8 @@ export interface DocDto {
   languageId: string;
   dirty: boolean;
   deleted: boolean;
+  encoding: string;
+  lineEnding: string;
 }
 export interface SaveResult {
   saved: boolean;
@@ -64,6 +66,8 @@ export interface ExternalChange {
 export const ipc = {
   openWorkspace: (path: string) => invoke<Workspace>("open_workspace", { path }),
   listDir: (path: string) => invoke<DirEntry[]>("list_dir", { path }),
+  searchFiles: (root: string, query: string) =>
+    invoke<{ name: string; path: string; relative: string }[]>("search_files", { root, query, limit: 100 }),
   docOpen: (path: string) => invoke<DocDto>("doc_open", { path }),
   docEdit: (id: number, edits: EditDto[], expectedLen: number) =>
     invoke<number>("doc_edit", { id, edits, expectedLen }),

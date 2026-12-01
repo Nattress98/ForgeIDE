@@ -1,28 +1,51 @@
 // Solution Explorer: solution folders and projects from the Rust workspace
 // model; project contents listed lazily from disk and refreshed on
 // `fs-changed` events (files added/removed/renamed by Claude, git, ...).
+// A search box switches to a flat, ranked file-name search (like VS's
+// "Go to File").
 import { listen } from "@tauri-apps/api/event";
-import { For, Show, createEffect, createSignal, type Accessor } from "solid-js";
+import { For, Show, createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
 import { ipc, type DirEntry, type Support, type TreeNode, type Workspace } from "./ipc";
-import { openDocument } from "./documents";
+import { activeInfo, openDocument } from "./documents";
 import { setStartupProject, startupProject } from "./buildui";
+import { iconFor } from "./icons";
+import { Icon } from "./icon";
+
+const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
 
 // Bumped per directory path when its listing may have changed.
 const [fsTick, setFsTick] = createSignal(new Map<string, number>());
 void listen<{ paths: string[] }>("fs-changed", (e) => {
   const next = new Map(fsTick());
   for (const p of e.payload.paths) {
-    const parent = p.replace(/[\\/][^\\/]*$/, "");
-    next.set(norm(parent), (next.get(norm(parent)) ?? 0) + 1);
+    const parent = norm(p.replace(/[\\/][^\\/]*$/, ""));
+    next.set(parent, (next.get(parent) ?? 0) + 1);
   }
   setFsTick(next);
 });
-const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+
+const indent = (depth: number) => ({ "padding-left": `${depth * 12 + 6}px` });
+
+function FileIcon(props: { name: string }) {
+  const i = iconFor(props.name);
+  return "badge" in i ? (
+    <span class={`fi fi-badge ${i.cls}`}>{i.badge}</span>
+  ) : (
+    <Icon name={i.icon} class={`fi ${i.cls ?? ""}`} />
+  );
+}
+
+function Chevron(props: { open: boolean; visible?: boolean }) {
+  return (
+    <span class="chev" style={{ visibility: props.visible === false ? "hidden" : "visible" }}>
+      <Icon name={props.open ? "chevron-down" : "chevron-right"} />
+    </span>
+  );
+}
 
 function DirListing(props: { dir: string; depth: number }) {
   const [entries, setEntries] = createSignal<DirEntry[]>([]);
   const [error, setError] = createSignal<string>();
-  // (Re)load on mount and whenever this directory's tick changes.
   createEffect(() => {
     fsTick().get(norm(props.dir));
     ipc
@@ -33,7 +56,9 @@ function DirListing(props: { dir: string; depth: number }) {
   return (
     <>
       <Show when={error()}>
-        <div class="tree-row muted" style={{ "padding-left": `${props.depth * 14 + 8}px` }}>{error()}</div>
+        <div class="tree-row muted" style={indent(props.depth)}>
+          {error()}
+        </div>
       </Show>
       <For each={entries()}>{(e) => <EntryRow entry={e} depth={props.depth} />}</For>
     </>
@@ -42,12 +67,16 @@ function DirListing(props: { dir: string; depth: number }) {
 
 function EntryRow(props: { entry: DirEntry; depth: number }) {
   const [open, setOpen] = createSignal(false);
+  const active = () => !props.entry.isDir && activeInfo()?.path && norm(activeInfo()!.path) === norm(props.entry.path);
   const click = () => (props.entry.isDir ? setOpen(!open()) : void openDocument(props.entry.path));
   return (
     <>
-      <div class="tree-row" style={{ "padding-left": `${props.depth * 14 + 8}px` }} onClick={click} title={props.entry.path}>
-        <span class="twisty">{props.entry.isDir ? (open() ? "▾" : "▸") : ""}</span>
-        {props.entry.name}
+      <div class={`tree-row ${active() ? "active" : ""}`} style={indent(props.depth)} onClick={click} title={props.entry.path}>
+        <Chevron open={open()} visible={props.entry.isDir} />
+        <Show when={props.entry.isDir} fallback={<FileIcon name={props.entry.name} />}>
+          <Icon name={open() ? "folder-open" : "folder"} class="fi fi-folder" />
+        </Show>
+        <span class="tree-label">{props.entry.name}</span>
       </div>
       <Show when={props.entry.isDir && open()}>
         <DirListing dir={props.entry.path} depth={props.depth + 1} />
@@ -69,30 +98,39 @@ function supportBadge(s: Support | null) {
     : tiers.some(([, t]) => t.level === "degraded")
       ? "degraded"
       : "supported";
+  if (worst === "supported") return null; // only call out limitations
   const title = tiers.map(([n, t]) => `${n}: ${t.level}${t.reason ? ` — ${t.reason}` : ""}`).join("\n");
-  return <span class={`badge ${worst}`} title={title}>●</span>;
+  return (
+    <span class={`support ${worst}`} title={title}>
+      {worst === "unsupported" ? "limited" : "partial"}
+    </span>
+  );
 }
 
 function NodeRow(props: { node: TreeNode; depth: number }) {
-  const [open, setOpen] = createSignal(props.depth < 1);
+  const [open, setOpen] = createSignal(props.depth < 2);
   const n = props.node;
-  const expandable = n.kind !== "project" || !!n.dir;
-  const icon = n.kind === "solution" ? "◆" : n.kind === "folder" ? "▤" : "▣";
+  const isStartup = () => n.kind === "project" && n.path === startupProject();
+  const icon = n.kind === "solution" ? "layers" : n.kind === "folder" ? "folder" : "package";
+  const iconCls = n.kind === "solution" ? "fi-sln" : n.kind === "folder" ? "fi-folder" : "fi-proj";
   return (
     <>
       <div
-        class={`tree-row ${n.missing ? "muted" : ""} ${n.kind === "project" && n.path === startupProject() ? "startup" : ""}`}
-        style={{ "padding-left": `${props.depth * 14 + 8}px` }}
+        class={`tree-row node-${n.kind} ${n.missing ? "muted" : ""} ${isStartup() ? "startup" : ""}`}
+        style={indent(props.depth)}
         onClick={() => {
           setOpen(!open());
           if (n.kind === "project" && n.path && !n.missing) setStartupProject(n.path);
         }}
         onDblClick={() => n.kind === "project" && n.path && void openDocument(n.path)}
-        title={n.missing ? `${n.path} (missing on disk)` : (n.path ?? n.name)}
+        title={n.missing ? `${n.path} (missing on disk)` : n.kind === "project" ? `${n.path}\nClick: set as startup project · Double-click: open project file` : (n.path ?? n.name)}
       >
-        <span class="twisty">{expandable ? (open() ? "▾" : "▸") : ""}</span>
-        <span class="icon">{icon}</span>
-        {n.name}
+        <Chevron open={open()} />
+        <Icon name={icon} class={`fi ${iconCls}`} />
+        <span class="tree-label">{n.name}</span>
+        <Show when={isStartup()}>
+          <span class="startup-tag" title="Startup project">▶</span>
+        </Show>
         {n.kind === "project" && supportBadge(n.support)}
       </div>
       <Show when={open()}>
@@ -105,17 +143,62 @@ function NodeRow(props: { node: TreeNode; depth: number }) {
   );
 }
 
-export function Explorer(props: { workspace: Accessor<Workspace | undefined>; status: Accessor<string> }) {
+function SearchResults(props: { root: string; query: string }) {
+  const [hits, setHits] = createSignal<{ name: string; path: string; relative: string }[]>([]);
+  createEffect(() => {
+    const q = props.query;
+    const t = setTimeout(() => void ipc.searchFiles(props.root, q).then(setHits), 120);
+    onCleanup(() => clearTimeout(t));
+  });
+  return (
+    <Show when={hits().length} fallback={<div class="placeholder">No files match “{props.query}”.</div>}>
+      <For each={hits()}>
+        {(h) => (
+          <div class="tree-row search-hit" style={indent(0)} onClick={() => void openDocument(h.path)} title={h.path}>
+            <FileIcon name={h.name} />
+            <span class="tree-label">{h.name}</span>
+            <span class="hit-dir">{h.relative.replace(/[\\/][^\\/]*$/, "")}</span>
+          </div>
+        )}
+      </For>
+    </Show>
+  );
+}
+
+export function Explorer(props: { workspace: Accessor<Workspace | undefined>; status: Accessor<string>; onOpen: (dir: boolean) => void }) {
+  const [query, setQuery] = createSignal("");
   return (
     <div class="explorer">
       <Show
         when={props.workspace()}
-        fallback={<div class="placeholder">{props.status() || "Open a folder or solution to begin."}</div>}
+        fallback={
+          <div class="empty-state">
+            <div class="empty-title">No solution open</div>
+            <div class="muted">{props.status() || "Open a .sln / .slnx, or a folder containing projects."}</div>
+            <button class="primary" onClick={() => props.onOpen(false)}>
+              Open Solution…
+            </button>
+            <button onClick={() => props.onOpen(true)}>Open Folder…</button>
+          </div>
+        }
       >
         {(ws) => (
           <>
-            <div class="toolchain" title={ws().root}>{ws().toolchain}</div>
-            <NodeRow node={ws().tree} depth={0} />
+            <div class="explorer-search">
+              <Icon name="search" />
+              <input
+                id="explorer-search"
+                placeholder="Search files"
+                value={query()}
+                onInput={(e) => setQuery(e.currentTarget.value)}
+                onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+              />
+            </div>
+            <div class="tree">
+              <Show when={query().trim()} fallback={<NodeRow node={ws().tree} depth={0} />}>
+                <SearchResults root={ws().root} query={query().trim()} />
+              </Show>
+            </div>
           </>
         )}
       </Show>

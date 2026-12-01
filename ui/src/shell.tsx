@@ -1,0 +1,167 @@
+// App chrome: top bar, activity bar, status bar.
+import { For, Show, createSignal, type Accessor } from "solid-js";
+import type { Workspace } from "./ipc";
+import { activeInfo } from "./documents";
+import { configuration, running, setConfiguration, startBuild, startRun, startupProject, stop } from "./buildui";
+import { claudeState } from "./terminal";
+import { toggleTheme } from "./theme";
+import { Icon, type IconName } from "./icon";
+
+const base = (p: string | null | undefined) => (p ? (p.split(/[\\/]/).pop() ?? p) : "");
+const stem = (p: string | null | undefined) => base(p).replace(/\.(sln|slnx|csproj|vbproj|fsproj)$/i, "");
+
+export interface ShellActions {
+  openWorkspace: (directory: boolean) => void;
+  showPanel: (id: string) => void;
+  saveActive: () => void;
+}
+
+function IconButton(props: { icon: IconName; title: string; onClick: () => void; disabled?: boolean; cls?: string }) {
+  return (
+    <button class={`icon-btn ${props.cls ?? ""}`} title={props.title} disabled={props.disabled} onClick={props.onClick}>
+      <Icon name={props.icon} />
+    </button>
+  );
+}
+
+export function TopBar(props: { workspace: Accessor<Workspace | undefined>; status: Accessor<string>; actions: ShellActions }) {
+  const [menu, setMenu] = createSignal(false);
+  const name = () => stem(props.workspace()?.solution ?? props.workspace()?.root) || "No solution";
+  const buildTarget = () => props.workspace()?.solution ?? startupProject();
+  return (
+    <div class="topbar">
+      <div class="topbar-left">
+        <button class="project-chip" onClick={() => setMenu(!menu())} title={props.workspace()?.root ?? ""}>
+          <span class="project-mark">{name().slice(0, 1).toUpperCase()}</span>
+          <span class="project-name">{name().toUpperCase()}</span>
+          <Icon name="chevron-down" class="small" />
+        </button>
+        <Show when={menu()}>
+          <div class="menu" onMouseLeave={() => setMenu(false)}>
+            <div class="menu-item" onClick={() => (setMenu(false), props.actions.openWorkspace(false))}>
+              <Icon name="layers" /> Open Solution…
+            </div>
+            <div class="menu-item" onClick={() => (setMenu(false), props.actions.openWorkspace(true))}>
+              <Icon name="folder-open" /> Open Folder…
+            </div>
+          </div>
+        </Show>
+      </div>
+      <div class="topbar-center">
+        <button
+          class="build-btn"
+          disabled={!buildTarget() || !!running()}
+          onClick={() => void startBuild(buildTarget()!)}
+          title="Build (Ctrl+Shift+B)"
+        >
+          <Icon name="hammer" />
+          {buildTarget() ? `Build ${base(buildTarget())}` : "Build"}
+        </button>
+        <select class="config" value={configuration()} onChange={(e) => setConfiguration(e.currentTarget.value)} title="Configuration">
+          <option>Debug</option>
+          <option>Release</option>
+        </select>
+        <span class="topbar-status">{props.status()}</span>
+      </div>
+      <div class="topbar-right">
+        <IconButton
+          icon="play"
+          cls="run"
+          title={startupProject() ? `Run ${stem(startupProject())} (Ctrl+F5)` : "Run: choose a startup project in Solution Explorer"}
+          disabled={!startupProject() || !!running()}
+          onClick={() => void startRun(startupProject()!)}
+        />
+        <IconButton icon="square" cls="stop" title="Stop (Shift+F5)" disabled={!running()} onClick={stop} />
+        <IconButton icon="bug" title="Start debugging (F5) — coming with SLICE-07" disabled onClick={() => {}} />
+        <span class="divider" />
+        <IconButton icon="save" title="Save (Ctrl+S)" onClick={props.actions.saveActive} />
+        <IconButton icon="search" title="Search files (Ctrl+P)" onClick={() => props.actions.showPanel("solution")} />
+        <IconButton icon="sun-moon" title="Toggle light/dark theme" onClick={toggleTheme} />
+        <button class="claude-btn" onClick={() => props.actions.showPanel("claude")} title="Claude Code">
+          <span class={`claude-dot ${claudeState()}`}>✳</span> Claude
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const ACTIVITY_TOP = [
+  { id: "solution", icon: "files" as IconName, title: "Solution Explorer" },
+  { id: "git", icon: "git-branch" as IconName, title: "Git" },
+  { id: "problems", icon: "triangle-alert" as IconName, title: "Problems" },
+];
+const ACTIVITY_BOTTOM = [
+  { id: "terminal", icon: "terminal" as IconName, title: "Terminal" },
+  { id: "output", icon: "scroll-text" as IconName, title: "Output" },
+  { id: "claude", icon: "sparkles" as IconName, title: "Claude Code" },
+];
+
+export function ActivityBar(props: { active: Accessor<string | undefined>; actions: ShellActions }) {
+  const item = (a: { id: string; icon: IconName; title: string }) => (
+    <button class={`activity ${props.active() === a.id ? "on" : ""}`} title={a.title} onClick={() => props.actions.showPanel(a.id)}>
+      <Icon name={a.icon} />
+    </button>
+  );
+  return (
+    <div class="activitybar">
+      <For each={ACTIVITY_TOP}>{item}</For>
+      <div class="grow" />
+      <For each={ACTIVITY_BOTTOM}>{item}</For>
+    </div>
+  );
+}
+
+const LANG: Record<string, string> = { csharp: "C#", xml: "XML", plaintext: "Plain Text", json: "JSON" };
+
+export function StatusBar(props: { workspace: Accessor<Workspace | undefined> }) {
+  const crumbs = () => {
+    const a = activeInfo();
+    const ws = props.workspace();
+    if (!a) return ws ? [stem(ws.solution ?? ws.root)] : [];
+    let rel = a.path;
+    if (ws && a.path.toLowerCase().startsWith(ws.root.toLowerCase())) rel = a.path.slice(ws.root.length).replace(/^[\\/]/, "");
+    return [stem(ws?.solution ?? ws?.root) || "", ...rel.split(/[\\/]/)].filter(Boolean);
+  };
+  return (
+    <div class="statusbar">
+      <div class="status-left">
+        <For each={crumbs()}>
+          {(c, i) => (
+            <>
+              <Show when={i() > 0}>
+                <Icon name="chevron-right" class="crumb-sep" />
+              </Show>
+              <span class={i() === 0 ? "crumb-root" : "crumb"}>{i() === 0 ? c.toUpperCase() : c}</span>
+            </>
+          )}
+        </For>
+      </div>
+      <div class="status-right">
+        <Show when={running()}>
+          <span class="status-item busy">
+            <Icon name="loader" class="spin" /> {running()!.kind === "build" ? "Building…" : "Running…"}
+          </span>
+        </Show>
+        <span class="status-item" title="Language service">
+          {activeInfo()?.languageId === "csharp" ? "csharp: syntax only (IntelliSense: SLICE-05)" : ""}
+        </span>
+        <Show when={activeInfo()}>
+          {(a) => (
+            <>
+              <span class="status-item">
+                Ln {a().line}, Col {a().column}
+              </span>
+              <span class="status-item">{LANG[a().languageId] ?? a().languageId}</span>
+              <span class="status-item">{a().lineEnding}</span>
+              <span class="status-item">{a().encoding}</span>
+              <span class="status-item">{a().indent}</span>
+            </>
+          )}
+        </Show>
+        <span class="status-item muted" title="Toolchain">
+          {props.workspace()?.toolchain ?? ""}
+        </span>
+      </div>
+    </div>
+  );
+}
