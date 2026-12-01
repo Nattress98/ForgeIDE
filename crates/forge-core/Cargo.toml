@@ -11,8 +11,10 @@ publish.workspace = true
 [dependencies]
 blake3 = "1.8.8"
 dunce = "1.0.5"
+getrandom = "0.4.3"
 notify = "9"
 notify-debouncer-full = "0.8"
+portable-pty = "0.9"
 quick-xml = "0.42"
 ropey = { version = "1.6", default-features = false, features = ["simd"] }
 serde = { version = "1.0.229", features = ["derive"] }
