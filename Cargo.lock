@@ -925,6 +925,7 @@ dependencies = [
  "notify-debouncer-full",
  "portable-pty",
  "quick-xml",
+ "regex",
  "ropey",
  "serde",
  "serde_json",

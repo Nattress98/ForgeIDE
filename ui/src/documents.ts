@@ -201,6 +201,7 @@ function documentPanel(): IContentRenderer {
       ed.onDidFocusEditorText(report);
       params.api.onDidActiveChange((e) => e.isActive && report());
       editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => void saveDocument(d));
+      editorCreatedHooks.forEach((f) => f(editor!));
       render = () => {
         params.api.setTitle(d.name + (d.deleted ? " (deleted)" : "") + (d.dirty ? " ●" : ""));
         banner.replaceChildren();
@@ -278,8 +279,7 @@ function documentTab(): ITabRenderer {
       };
       setTitle(api.title ?? "");
       api.onDidTitleChange((e) => setTitle(e.title));
-      close.onclick = async (ev) => {
-        ev.stopPropagation();
+      const tryClose = async () => {
         const doc = docs.get(docId);
         if (doc?.dirty) {
           const discard = await ask(`${doc.name} has unsaved changes. Close and discard them?`, {
@@ -290,6 +290,18 @@ function documentTab(): ITabRenderer {
         }
         api.close();
       };
+      close.onclick = (ev) => {
+        ev.stopPropagation();
+        void tryClose();
+      };
+      // Middle-click closes the tab (same unsaved-changes check).
+      element.addEventListener("mousedown", (ev) => ev.button === 1 && ev.preventDefault()); // no autoscroll
+      element.addEventListener("auxclick", (ev) => {
+        if (ev.button !== 1) return;
+        ev.preventDefault();
+        ev.stopPropagation();
+        void tryClose();
+      });
     },
   };
 }
@@ -307,6 +319,35 @@ function button(label: string, onClick: () => unknown) {
 }
 
 // ---------------------------------------------------------------- public
+
+const editorCreatedHooks = new Set<(e: monaco.editor.IStandaloneCodeEditor) => void>();
+/** Register per-editor commands/keybindings (see commands.ts). */
+export const onEditorCreated = (f: (e: monaco.editor.IStandaloneCodeEditor) => void) => editorCreatedHooks.add(f);
+
+/** The editor that last had focus (for toolbar/global commands). */
+export function activeEditor(): monaco.editor.IStandaloneCodeEditor | undefined {
+  const p = activeInfo()?.path;
+  const d = p ? documentsTestApi.find(p) : undefined;
+  return d ? [...d.editors][0] : undefined;
+}
+
+/** Selected text in the active editor (single line), to prefill searches. */
+export function activeSelectionText(): string {
+  const ed = activeEditor();
+  const sel = ed?.getSelection();
+  const text = sel && !sel.isEmpty() ? ed!.getModel()!.getValueInRange(sel) : "";
+  return text.includes("\n") ? "" : text;
+}
+
+/** Paths of all open documents. */
+export const openPaths = () => [...docs.values()].map((d) => d.path);
+
+/** Replace a document's whole text as one undoable edit (Replace in Files). */
+export async function replaceDocumentText(path: string, text: string) {
+  const d = await ensureDoc(path);
+  d.model.pushEditOperations([], [{ range: d.model.getFullModelRange(), text }], () => null);
+  d.model.pushStackElement();
+}
 
 export const documentComponents = { document: documentPanel, diff: diffPanel };
 export const documentTabs = { document: documentTab };

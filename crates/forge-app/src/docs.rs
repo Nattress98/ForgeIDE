@@ -48,6 +48,18 @@ struct Watch {
 }
 
 impl DocState {
+    /// Current (possibly unsaved) text of every open document, by path.
+    pub fn text_overlay(&self) -> HashMap<PathBuf, String> {
+        let Ok(inner) = self.inner.lock() else {
+            return HashMap::new();
+        };
+        inner
+            .docs
+            .values()
+            .map(|d| (d.path().to_path_buf(), d.text()))
+            .collect()
+    }
+
     /// (uri, language id, version, text) of open documents whose language
     /// matches `f`: used to `didOpen` them once a language server is ready.
     pub fn snapshot_for(&self, f: impl Fn(&str) -> bool) -> Vec<(String, String, i32, String)> {

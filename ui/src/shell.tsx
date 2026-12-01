@@ -76,7 +76,7 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
         <IconButton icon="bug" title="Start debugging (F5) — coming with SLICE-07" disabled onClick={() => {}} />
         <span class="divider" />
         <IconButton icon="save" title="Save (Ctrl+S)" onClick={props.actions.saveActive} />
-        <IconButton icon="search" title="Search files (Ctrl+P)" onClick={() => props.actions.showPanel("solution")} />
+        <IconButton icon="search" title="Go to All: files, types, members (Ctrl+T)" onClick={() => props.actions.showPanel("goto")} />
         <IconButton icon="sun-moon" title="Toggle light/dark theme" onClick={toggleTheme} />
         <button class="claude-btn" onClick={() => props.actions.showPanel("claude")} title="Claude Code">
           <span class={`claude-dot ${claudeState()}`}>✳</span> Claude
@@ -89,6 +89,7 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
 const ACTIVITY_TOP = [
   { id: "solution", icon: "files" as IconName, title: "Solution Explorer" },
   { id: "git", icon: "git-branch" as IconName, title: "Git" },
+  { id: "find", icon: "search" as IconName, title: "Find in Files (Ctrl+Shift+F)" },
   { id: "problems", icon: "triangle-alert" as IconName, title: "Problems" },
 ];
 const ACTIVITY_BOTTOM = [

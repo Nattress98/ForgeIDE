@@ -1,0 +1,35 @@
+// Visual Studio keyboard shortcuts inside the editor (SLICE-10).
+import { monaco } from "./monaco";
+import { onEditorCreated } from "./documents";
+import { cleanupDocument } from "./lsp";
+
+const { KeyMod: M, KeyCode: K } = monaco;
+const chord = (second: number) => M.chord(M.CtrlCmd | K.KeyK, M.CtrlCmd | second);
+
+/** Brief message in the bottom-right corner. */
+export function toast(message: string) {
+  const el = document.createElement("div");
+  el.className = "toast";
+  el.textContent = message;
+  document.body.append(el);
+  setTimeout(() => el.classList.add("gone"), 1800);
+  setTimeout(() => el.remove(), 2300);
+}
+
+export function initEditorCommands() {
+  onEditorCreated((ed) => {
+    const run = (id: string) => () => ed.trigger("keyboard", id, {});
+    // Ctrl+K, Ctrl+C / Ctrl+K, Ctrl+U: comment / uncomment selection (VS).
+    ed.addCommand(chord(K.KeyC), run("editor.action.addCommentLine"));
+    ed.addCommand(chord(K.KeyU), run("editor.action.removeCommentLine"));
+    // Ctrl+K, Ctrl+D: format document; Ctrl+K, Ctrl+F: format selection (VS).
+    ed.addCommand(chord(K.KeyD), run("editor.action.formatDocument"));
+    ed.addCommand(chord(K.KeyF), run("editor.action.formatSelection"));
+    // Ctrl+K, Ctrl+E: Code Cleanup (remove unnecessary usings + format).
+    ed.addCommand(chord(K.KeyE), () => {
+      void cleanupDocument(ed).then((done) => toast(done ? `Code cleanup: ${done}` : "Code cleanup: nothing to do"));
+    });
+    // F12 / Shift+F12 / Ctrl+F12 / F2 match Visual Studio already (Monaco defaults);
+    // Ctrl+. opens quick actions in both.
+  });
+}

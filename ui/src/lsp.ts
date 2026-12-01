@@ -511,3 +511,48 @@ export function initLsp() {
 }
 
 export const lspConsent = (accept: boolean) => invoke("lsp_consent", { accept });
+
+// ------------------------------------------------- commands used by the shell
+
+/** LSP request for other UI modules (null while the server isn't ready). */
+export const lspRequest = request;
+
+/** Visual Studio "Code Cleanup" (Ctrl+K, Ctrl+E): remove unnecessary usings
+ * (Roslyn's organize-imports source action), then format the document.
+ * Returns what was done, for the status line. */
+export async function cleanupDocument(editor: monaco.editor.ICodeEditor): Promise<string> {
+  const model = editor.getModel();
+  if (!model) return "";
+  const done: string[] = [];
+  if (LANGS.includes(model.getLanguageId()) && ready()) {
+    const td = await textDocument(model);
+    const full = model.getFullModelRange();
+    const res: Json[] | null = td
+      ? await request(
+          "textDocument/codeAction",
+          { textDocument: td, range: toLspRange(full), context: { diagnostics: [], only: ["source.organizeImports"], triggerKind: 1 } },
+          10000,
+        )
+      : null;
+    let action = (res ?? []).find((a) => (a.kind ?? "").startsWith("source.organizeImports")) ?? (res ?? [])[0];
+    if (action && !action.edit && action.data) action = (await request("codeAction/resolve", action, 10000)) ?? action;
+    if (action?.edit) {
+      const ws = await workspaceEdit(action.edit);
+      const mine = ws.edits.filter(
+        (e): e is monaco.languages.IWorkspaceTextEdit => "textEdit" in e && e.resource.toString() === model.uri.toString(),
+      );
+      if (mine.length) {
+        editor.pushUndoStop();
+        editor.executeEdits("forge.cleanup", mine.map((e) => ({ range: e.textEdit.range, text: e.textEdit.text })));
+        done.push("usings tidied");
+      }
+    }
+  }
+  const fmt = editor.getAction("editor.action.formatDocument");
+  if (fmt) {
+    await fmt.run();
+    done.push("formatted");
+  }
+  editor.pushUndoStop();
+  return done.join(", ");
+}

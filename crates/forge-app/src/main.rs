@@ -3,6 +3,7 @@
 
 mod buildrun;
 mod docs;
+mod find;
 mod lsp;
 mod perf;
 mod terminal;
@@ -62,6 +63,8 @@ fn main() {
             lsp::lsp_consent,
             lsp::lsp_request,
             lsp::lsp_log,
+            find::find_in_files,
+            find::replace_in_files,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Forge");

@@ -930,3 +930,253 @@ select.config {
   color: var(--err);
   cursor: pointer;
 }
+
+/* ------------------------------------------------------- Go to All palette */
+
+.palette-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 2000;
+  background: #0006;
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding-top: 12vh;
+}
+.palette {
+  width: min(680px, 90vw);
+  max-height: 60vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  box-shadow: 0 24px 64px #000a;
+  overflow: hidden;
+}
+.palette-input {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--border);
+  color: var(--fg-muted);
+}
+.palette-input input {
+  flex: 1;
+  border: none;
+  background: transparent;
+  font-size: 15px;
+  padding: 2px 0;
+}
+.palette-input .ic svg {
+  width: 18px;
+  height: 18px;
+}
+.palette-results {
+  overflow: auto;
+  padding: 6px;
+}
+.palette-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.palette-row.sel {
+  background: var(--bg-sel);
+}
+.palette-name {
+  font-weight: 600;
+}
+.palette-detail {
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.palette-empty {
+  padding: 14px;
+  color: var(--fg-muted);
+}
+.sym-badge {
+  display: inline-grid;
+  place-items: center;
+  min-width: 18px;
+  height: 16px;
+  padding: 0 2px;
+  border-radius: 3px;
+  font-size: 9px;
+  font-weight: 700;
+  border: 1px solid currentColor;
+}
+.sym-class {
+  color: #4ec9b0;
+}
+.sym-iface {
+  color: #b8d7a3;
+}
+.sym-struct {
+  color: #86c691;
+}
+.sym-method {
+  color: #dcdcaa;
+}
+.sym-member,
+.sym-ns {
+  color: var(--fg-muted);
+}
+.sym-local {
+  color: #9cdcfe;
+}
+.sym-type {
+  color: #4ec9b0;
+}
+[data-theme="light"] .sym-class,
+[data-theme="light"] .sym-iface,
+[data-theme="light"] .sym-struct,
+[data-theme="light"] .sym-type {
+  color: #2b91af;
+}
+[data-theme="light"] .sym-method {
+  color: #74531f;
+}
+
+/* ------------------------------------------------------- Find in Files */
+
+.find-panel {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-side);
+}
+.find-form {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.find-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.find-row.small {
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+.find-row .grow {
+  flex: 1;
+  min-width: 0;
+}
+.find-row .patterns {
+  width: 180px;
+}
+.chev-btn {
+  width: 22px;
+  padding: 2px;
+  justify-content: center;
+  flex: 0 0 22px;
+}
+.toggle {
+  min-width: 28px;
+  justify-content: center;
+  padding: 2px 6px;
+  background: transparent;
+  color: var(--fg-muted);
+}
+.toggle.on {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: var(--accent-soft);
+}
+.find-summary,
+.find-error {
+  padding: 4px 12px;
+  color: var(--fg-muted);
+  font-size: 11px;
+}
+.find-error {
+  color: var(--err);
+  white-space: pre-wrap;
+}
+.find-results {
+  flex: 1;
+  overflow: auto;
+  padding-bottom: 8px;
+}
+.find-file {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.find-file:hover,
+.find-line:hover {
+  background: var(--bg-elev);
+}
+.find-name {
+  font-weight: 600;
+}
+.find-dir {
+  color: var(--fg-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.find-count {
+  margin-left: auto;
+  padding: 0 6px;
+  border-radius: 8px;
+  background: var(--bg-elev);
+  color: var(--fg-muted);
+  font-size: 10px;
+}
+.find-line {
+  display: flex;
+  gap: 10px;
+  padding: 2px 10px 2px 44px;
+  cursor: pointer;
+  white-space: pre;
+}
+.find-lno {
+  color: var(--fg-dim);
+  min-width: 34px;
+  text-align: right;
+}
+.find-preview {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.find-preview mark {
+  background: #e2a14a40;
+  color: var(--fg);
+  border-radius: 2px;
+  outline: 1px solid #e2a14a80;
+}
+
+/* ------------------------------------------------------------------ toast */
+
+.toast {
+  position: fixed;
+  right: 18px;
+  bottom: 36px;
+  z-index: 2100;
+  padding: 8px 14px;
+  border-radius: 6px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  box-shadow: 0 8px 24px #0008;
+  transition: opacity 0.4s;
+}
+.toast.gone {
+  opacity: 0;
+}
+
+.find-row.small label {
+  white-space: nowrap;
+}

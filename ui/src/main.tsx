@@ -28,7 +28,10 @@ import {
 } from "./buildui";
 import { claudePanel, setTerminalWorkspace, shellPanel } from "./terminal";
 import { ActivityBar, LspConsentBar, StatusBar, TopBar, type ShellActions } from "./shell";
-import { initLsp, lspConsent, lspDebug, lspStatus } from "./lsp";
+import { cleanupDocument, initLsp, lspConsent, lspDebug, lspStatus } from "./lsp";
+import { initEditorCommands } from "./commands";
+import { initGoTo, openGoTo } from "./goto";
+import { FindPanel, findTestApi, initFind, openFind } from "./findpanel";
 import { applyTheme, editorOptions, theme } from "./theme";
 import { Icon } from "./icon";
 import "./styles.css";
@@ -138,6 +141,7 @@ const PANELS: Record<string, { title: string; component: string; position?: (api
   terminal: { title: "Terminal", component: "terminal", position: () => ({ direction: "below" }) },
   output: { title: "Output", component: "output" },
   problems: { title: "Problems", component: "problems" },
+  find: { title: "Find Results", component: "find", position: () => ({ direction: "below" }) },
   claude: { title: "Claude", component: "claude", position: () => ({ direction: "right" }) },
 };
 
@@ -145,12 +149,14 @@ const PANELS: Record<string, { title: string; component: string; position?: (api
 const GROUP_OF: Record<string, string[]> = {
   solution: ["git"],
   git: ["solution"],
-  terminal: ["output", "problems"],
-  output: ["terminal", "problems"],
-  problems: ["terminal", "output"],
+  terminal: ["output", "problems", "find"],
+  output: ["terminal", "problems", "find"],
+  problems: ["terminal", "output", "find"],
+  find: ["output", "terminal", "problems"],
 };
 
 function showPanel(api: DockviewApi, id: string) {
+  if (id === "goto") return openGoTo();
   const existing = api.getPanel(id);
   if (existing) {
     existing.api.setActive();
@@ -166,6 +172,7 @@ function showPanel(api: DockviewApi, id: string) {
   }
   setActivePanel(id);
   if (id === "solution") setTimeout(() => document.getElementById("explorer-search")?.focus(), 0);
+  if (id === "find") setTimeout(() => document.getElementById("find-input")?.focus(), 30);
 }
 
 function defaultLayout(api: DockviewApi) {
@@ -213,6 +220,8 @@ api = createDockview(document.getElementById("dock")!, {
         return claudePanel();
       case "problems":
         return solidPanel(() => <ProblemsPanel />);
+      case "find":
+        return solidPanel(() => <FindPanel />);
       default:
         return solidPanel(() => <OutputPanel />);
     }
@@ -221,6 +230,9 @@ api = createDockview(document.getElementById("dock")!, {
 });
 initDocuments(api);
 initLsp();
+initEditorCommands();
+initGoTo(() => workspace()?.root);
+initFind(() => workspace()?.root, () => showPanel(api, "find"));
 setPanelActivator((id) => api.getPanel(id)?.api.setActive());
 api.onDidActivePanelChange((e) => e.panel && PANELS[e.panel.id] && setActivePanel(e.panel.id));
 
@@ -237,24 +249,37 @@ try {
 }
 api.onDidLayoutChange(() => localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON())));
 
-// VS-style global shortcuts.
-window.addEventListener("keydown", (e) => {
-  const ctrl = e.ctrlKey || e.metaKey;
-  const buildTarget = workspace()?.solution ?? startupProject();
-  if (ctrl && e.shiftKey && e.key.toLowerCase() === "b" && buildTarget) {
-    e.preventDefault();
-    void startBuild(buildTarget);
-  } else if (ctrl && e.key === "F5" && startupProject() && !running()) {
-    e.preventDefault();
-    void startRun(startupProject()!);
-  } else if (e.shiftKey && e.key === "F5" && running()) {
-    e.preventDefault();
-    stop();
-  } else if (ctrl && !e.shiftKey && e.key.toLowerCase() === "p") {
-    e.preventDefault();
-    showPanel(api, "solution");
-  }
-});
+// VS-style global shortcuts (capture phase so the editor can't swallow them).
+window.addEventListener(
+  "keydown",
+  (e) => {
+    const ctrl = e.ctrlKey || e.metaKey;
+    const key = e.key.toLowerCase();
+    const buildTarget = workspace()?.solution ?? startupProject();
+    const handled = () => (e.preventDefault(), e.stopPropagation());
+    if (ctrl && e.shiftKey && key === "b" && buildTarget) {
+      handled();
+      void startBuild(buildTarget);
+    } else if (ctrl && e.key === "F5" && startupProject() && !running()) {
+      handled();
+      void startRun(startupProject()!);
+    } else if (e.shiftKey && e.key === "F5" && running()) {
+      handled();
+      stop();
+    } else if (ctrl && !e.shiftKey && !e.altKey && (key === "t" || key === "," || key === "p")) {
+      // Go to All (Visual Studio: Ctrl+T / Ctrl+,).
+      handled();
+      openGoTo();
+    } else if (ctrl && e.shiftKey && key === "f") {
+      handled();
+      openFind(false);
+    } else if (ctrl && e.shiftKey && key === "h") {
+      handled();
+      openFind(true);
+    }
+  },
+  true,
+);
 
 /** Debug probe: colour the current theme assigns to semantic token types. */
 function themeProbe(types: string[]) {
@@ -291,6 +316,13 @@ Object.assign(window, {
     lspConsent: (accept: boolean) => lspConsent(accept),
     lspDebug: () => ({ ...lspDebug }),
     themeProbe,
+    find: findTestApi,
+    openGoTo,
+    cleanup: (path: string) => {
+      const d = documentsTestApi.find(path);
+      const ed = d && [...d.editors][0];
+      return ed ? cleanupDocument(ed) : Promise.resolve("no editor");
+    },
     markers: (owner: string) =>
       monaco.editor
         .getModelMarkers({ owner })

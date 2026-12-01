@@ -253,6 +253,96 @@ try {
     await sleep(500);
     await shot("is-diagnostics.png");
   });
+  // ------------------------------------------------------------- SLICE-10
+  const lib = path.join(ws, "Lib", "Greeter.cs");
+  const key = async (k, code, vk, modifiers = 2) => {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", modifiers, key: k, code, windowsVirtualKeyCode: vk });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", modifiers, key: k, code, windowsVirtualKeyCode: vk });
+  };
+
+  await step("Go to All finds both symbols and files", async () => {
+    await evaluate("window.__forgeTest.openGoTo()");
+    await sleep(200);
+    await evaluate(`(() => { const i = document.querySelector('.palette-input input'); i.value = 'Greet'; i.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    const rows = await waitFor(
+      "palette results",
+      `(r => r.length >= 2 && r)([...document.querySelectorAll('.palette-row')].map(r => (r.querySelector('.sym-badge')?.className ?? 'file') + '|' + r.querySelector('.palette-name').textContent))`,
+      15_000,
+    );
+    console.log(`      ${JSON.stringify(rows.slice(0, 8))}`);
+    assert(rows.some((r) => r.includes("sym-class") && r.endsWith("|Greeter")), "no Greeter class symbol");
+    assert(rows.some((r) => r.startsWith("file|") && r.endsWith("Greeter.cs")), "no Greeter.cs file");
+    await shot("s10-goto.png");
+    await evaluate(`document.querySelector('.palette-input input').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  });
+
+  await step("Find in Files: solution scope, whole word + match case", async () => {
+    await evaluate(`window.__forgeTest.find.set({ query: "Greet", scope: "solution", wholeWord: false, matchCase: false, regex: false, patterns: "" })`);
+    const all = await evaluate("window.__forgeTest.find.findAll()");
+    const files = new Set(all.matches.map((m) => m.path.split(/[\\\\/]/).pop()));
+    assert(files.has("Greeter.cs") && files.has("Program.cs"), `files: ${[...files]}`);
+    await evaluate(`window.__forgeTest.find.set({ wholeWord: true, matchCase: true })`);
+    const exact = await evaluate("window.__forgeTest.find.findAll()");
+    assert(exact.matches.length > 0 && exact.matches.length < all.matches.length, `whole word ${exact.matches.length} vs ${all.matches.length}`);
+    assert(exact.matches.every((m) => m.preview.slice(m.previewStart, m.previewEnd) === "Greet"), "non-exact match");
+    await evaluate("document.querySelector('.activity[title^=\"Find\"]').click()");
+    await evaluate("window.__forgeTest.find.set({ wholeWord: false, matchCase: false })");
+    await evaluate("window.__forgeTest.find.findAll()");
+    await sleep(600);
+    await shot("s10-find.png");
+  });
+
+  await step("Replace in Files: closed file saved on disk, open file edited (unsaved)", async () => {
+    await evaluate(`window.__forgeTest.find.set({ query: '"World"', replacement: '"Forge"', wholeWord: false, matchCase: true, scope: "solution" })`);
+    const r1 = await evaluate("window.__forgeTest.find.replaceAllNoConfirm()");
+    assert(r1.filesChanged === 1 && fs.readFileSync(lib, "utf8").includes('"Forge"'), `closed file: ${JSON.stringify(r1)}`);
+    await evaluate(`window.__forgeTest.find.set({ query: "greeting.Text", replacement: "greeting.Text.Trim()" })`);
+    const r2 = await evaluate("window.__forgeTest.find.replaceAllNoConfirm()");
+    const st = await evaluate(`window.__forgeTest.docs.state(${JSON.stringify(program)})`);
+    assert(r2.openDocs === 1 && st.text.includes("greeting.Text.Trim()") && st.dirty, `open doc: ${JSON.stringify(r2)}`);
+    assert(!fs.readFileSync(program, "utf8").includes("Trim()"), "open doc must not be saved by Replace");
+  });
+
+  await step("Ctrl+K, Ctrl+E (Code Cleanup) removes an unused using", async () => {
+    // Insert an unused using at the top by typing (real input path).
+    await evaluate(`window.__forgeTest.docs.at(${JSON.stringify(program)}, 1, 1)`);
+    await send("Input.insertText", { text: "using System.Text;\n" });
+    await sleep(1500); // let the server see it
+    const before = (await evaluate(`window.__forgeTest.docs.state(${JSON.stringify(program)})`)).text;
+    assert(before.startsWith("using System.Text;"), "setup failed");
+    await key("k", "KeyK", 75);
+    await key("e", "KeyE", 69);
+    const after = await waitFor(
+      "using removed",
+      `(t => !t.includes("using System.Text;") && t)(window.__forgeTest.docs.state(${JSON.stringify(program)}).text)`,
+      20_000,
+    );
+    assert(after.includes("using Lib;"), "needed using was removed");
+  });
+
+  await step("Ctrl+K, Ctrl+C / Ctrl+K, Ctrl+U comment and uncomment the line", async () => {
+    await evaluate(`window.__forgeTest.docs.at(${JSON.stringify(program)}, 3, 1)`);
+    await key("k", "KeyK", 75);
+    await key("c", "KeyC", 67);
+    await sleep(300);
+    let line = (await evaluate(`window.__forgeTest.docs.state(${JSON.stringify(program)})`)).text.split("\n")[2];
+    assert(line.trimStart().startsWith("//"), `not commented: ${line}`);
+    await key("k", "KeyK", 75);
+    await key("u", "KeyU", 85);
+    await sleep(300);
+    line = (await evaluate(`window.__forgeTest.docs.state(${JSON.stringify(program)})`)).text.split("\n")[2];
+    assert(!line.trimStart().startsWith("//"), `not uncommented: ${line}`);
+  });
+
+  await step("middle-click closes a (clean) document tab", async () => {
+    await evaluate(`window.__forgeTest.openDocument(${JSON.stringify(lib)})`);
+    await sleep(500);
+    const tabs = () => evaluate(`[...document.querySelectorAll('.doc-tab .doc-tab-label')].map(l => l.textContent)`);
+    assert((await tabs()).includes("Greeter.cs"), "tab not open");
+    await evaluate(`(() => { const t = [...document.querySelectorAll('.doc-tab')].find(t => t.querySelector('.doc-tab-label').textContent === 'Greeter.cs'); t.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true })); })()`);
+    await sleep(500);
+    assert(!(await tabs()).includes("Greeter.cs"), "tab still open");
+  });
 } catch (e) {
   failures++;
   console.log(`FAIL  harness: ${e.message}`);
