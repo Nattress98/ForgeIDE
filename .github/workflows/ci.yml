@@ -68,7 +68,15 @@ jobs:
         run: |
           rustc --version
           dotnet --list-sdks
+      # Roslyn language server (downloaded from nuget.org by the SLICE-05
+      # integration test); cached per pinned version.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/roslyn-tool
+          key: roslyn-language-server-5.13.0-1.26514.10-${{ runner.os }}
       - run: cargo test --workspace --locked
+        env:
+          FORGE_ROSLYN_TOOL_DIR: ${{ runner.temp }}/roslyn-tool
 
   perf:
     # Spike S1: startup / typing / memory on each OS. Informational for now:
