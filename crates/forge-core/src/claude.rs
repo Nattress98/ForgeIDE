@@ -127,10 +127,9 @@ pub fn find_claude() -> Result<PathBuf, ClaudeError> {
 
 /// Run `claude --version` and return its trimmed output.
 pub fn claude_version(claude: &Path) -> io::Result<String> {
-    let out = std::process::Command::new(claude)
-        .arg("--version")
-        .stdin(std::process::Stdio::null())
-        .output()?;
+    let mut cmd = std::process::Command::new(claude);
+    cmd.arg("--version").stdin(std::process::Stdio::null());
+    let out = crate::proc_tree::no_window(&mut cmd).output()?;
     Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
 }
 

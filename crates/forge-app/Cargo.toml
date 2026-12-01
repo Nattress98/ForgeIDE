@@ -28,6 +28,14 @@ tauri-plugin-dialog = "2.9"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
+tauri-plugin-updater = "2.14.1"
+tauri-plugin-process = "2.4.0"
+tauri-plugin-window-state = "2.5.1"
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
 
 [lints]
 workspace = true
+
+

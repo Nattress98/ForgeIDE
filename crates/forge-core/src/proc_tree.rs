@@ -19,6 +19,17 @@ const PIPE_DRAIN: Duration = Duration::from_secs(3);
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
+/// Suppress the console window a child would otherwise flash on Windows
+/// (no-op elsewhere). Do not use for ConPTY or intentionally visible programs.
+pub fn no_window(cmd: &mut Command) -> &mut Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
 /// Configure a command: piped output, no stdin, own process group (Unix) or
 /// no console window (Windows).
 pub(crate) fn prepare(cmd: &mut Command) {

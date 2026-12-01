@@ -7,7 +7,9 @@ mod docs;
 mod find;
 mod lsp;
 mod perf;
+mod recent;
 mod terminal;
+mod window;
 mod workspace;
 
 use std::time::Instant;
@@ -25,6 +27,9 @@ fn main() {
 
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         .manage(perf)
         .manage(docs::DocState::default())
         .manage(buildrun::ProcState::default())
@@ -77,6 +82,9 @@ fn main() {
             debug::debug_scopes,
             debug::debug_variables,
             debug::debug_evaluate,
+            recent::recent_list,
+            recent::recent_clear,
+            window::set_titlebar,
             find::find_in_files,
             find::replace_in_files,
         ])

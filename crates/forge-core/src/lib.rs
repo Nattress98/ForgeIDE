@@ -16,6 +16,7 @@ pub mod launch_settings;
 pub mod lsp;
 pub mod netcoredbg;
 mod proc_tree;
+pub use proc_tree::no_window;
 pub mod project;
 pub mod roslyn;
 pub mod run;

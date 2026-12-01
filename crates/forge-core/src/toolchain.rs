@@ -103,6 +103,7 @@ pub fn detect() -> Toolchain {
 fn run_dotnet(args: &[&str]) -> Option<String> {
     let mut cmd = Command::new("dotnet");
     cmd.args(args).envs(DOTNET_ENV);
+    crate::proc_tree::no_window(&mut cmd);
     let out = cmd.output().ok()?;
     if !out.status.success() {
         return None;
@@ -159,7 +160,7 @@ fn detect_vs_msbuild() -> Option<PathBuf> {
     if !vswhere.is_file() {
         return None;
     }
-    let out = Command::new(vswhere)
+    let out = crate::proc_tree::no_window(&mut Command::new(vswhere))
         .args([
             "-latest",
             "-products",

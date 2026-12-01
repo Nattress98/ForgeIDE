@@ -4,6 +4,16 @@ import { onEditorCreated } from "./documents";
 import { cleanupDocument } from "./lsp";
 
 const { KeyMod: M, KeyCode: K } = monaco;
+/** Registry of app-level shortcuts (the keyboard shortcuts viewer reads this,
+ * together with Monaco's own keybinding service). */
+export interface Shortcut {
+  keys: string;
+  title: string;
+  category: string;
+}
+export const appShortcuts: Shortcut[] = [];
+export const registerShortcut = (s: Shortcut) => void appShortcuts.push(s);
+
 const chord = (second: number) => M.chord(M.CtrlCmd | K.KeyK, M.CtrlCmd | second);
 
 /** Brief message in the bottom-right corner. */
@@ -17,6 +27,13 @@ export function toast(message: string) {
 }
 
 export function initEditorCommands() {
+  for (const [keys, title] of [
+    ["Ctrl+K, Ctrl+C", "Comment selection"],
+    ["Ctrl+K, Ctrl+U", "Uncomment selection"],
+    ["Ctrl+K, Ctrl+D", "Format document"],
+    ["Ctrl+K, Ctrl+F", "Format selection"],
+    ["Ctrl+K, Ctrl+E", "Code cleanup (remove unnecessary usings + format)"],
+  ]) registerShortcut({ keys, title, category: "Editor (Visual Studio)" });
   onEditorCreated((ed) => {
     const run = (id: string) => () => ed.trigger("keyboard", id, {});
     // Ctrl+K, Ctrl+C / Ctrl+K, Ctrl+U: comment / uncomment selection (VS).

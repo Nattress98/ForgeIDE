@@ -103,6 +103,17 @@ fn attach(
     Ok(token)
 }
 
+/// Gracefully stop the managed Claude session (workspace switch).
+pub fn shutdown_claude(app: &AppHandle) {
+    let state = app.state::<TermState>();
+    let claude = state.claude.lock().ok().and_then(|mut s| s.take());
+    if let Some(c) = claude {
+        let id = c.terminal_id();
+        c.stop(CLAUDE_STOP_TIMEOUT);
+        state.manager.remove(id);
+    }
+}
+
 /// Open a shell terminal in `cwd`.
 #[tauri::command]
 pub fn term_open_shell(

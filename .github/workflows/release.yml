@@ -1,0 +1,51 @@
+# Release: builds the signed Windows (NSIS) installer and publishes it, plus the
+# auto-updater manifest (latest.json), to GitHub Releases.
+#
+# How to release:
+#   1. Bump "version" in crates/forge-app/tauri.conf.json (and the workspace
+#      Cargo.toml version) and commit it.
+#   2. git tag v0.1.0 && git push origin v0.1.0
+#   3. This workflow creates the release; installed copies of Forge pick it up
+#      via the project menu > Check for Updates (and a silent check at startup).
+#
+# One-time setup: repo secrets TAURI_SIGNING_PRIVATE_KEY (contents of the
+# updater private key file) and TAURI_SIGNING_PRIVATE_KEY_PASSWORD (may be
+# empty). The matching public key lives in tauri.conf.json.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: ui/package-lock.json
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - run: npm ci
+        working-directory: ui
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: crates/forge-app
+          tauriScript: npx --prefix ../../ui tauri
+          tagName: ${{ github.ref_type == 'tag' && github.ref_name || 'v__VERSION__' }}
+          releaseName: "Forge v__VERSION__"
+          releaseBody: "Download the Windows installer below. Existing installs update automatically."
+          releaseDraft: false
+          prerelease: false
+          includeUpdaterJson: true

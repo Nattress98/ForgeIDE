@@ -27,6 +27,34 @@ export interface ShellActions {
   openWorkspace: (directory: boolean) => void;
   showPanel: (id: string) => void;
   saveActive: () => void;
+  openPath: (path: string) => void;
+  clearRecent: () => void;
+  showShortcuts: () => void;
+  checkUpdates: () => void;
+  resetLayout: () => void;
+  restoreSession: Accessor<boolean>;
+  setRestoreSession: (on: boolean) => void;
+}
+
+export interface RecentEntry {
+  path: string;
+  kind: "solution" | "folder";
+}
+
+/** Full-window loading bar shown while a workspace is being switched. */
+export function LoadingOverlay(props: { message: Accessor<string | null> }) {
+  return (
+    <Show when={props.message()}>
+      <div class="loading-overlay">
+        <div class="loading-box">
+          <div class="loading-text">{props.message()}</div>
+          <div class="loading-bar">
+            <div class="loading-bar-fill" />
+          </div>
+        </div>
+      </div>
+    </Show>
+  );
 }
 
 function IconButton(props: { icon: IconName; title: string; onClick: () => void; disabled?: boolean; cls?: string }) {
@@ -37,7 +65,7 @@ function IconButton(props: { icon: IconName; title: string; onClick: () => void;
   );
 }
 
-export function TopBar(props: { workspace: Accessor<Workspace | undefined>; status: Accessor<string>; actions: ShellActions }) {
+export function TopBar(props: { workspace: Accessor<Workspace | undefined>; status: Accessor<string>; actions: ShellActions; recents: Accessor<RecentEntry[]> }) {
   const [menu, setMenu] = createSignal(false);
   const name = () => stem(props.workspace()?.solution ?? props.workspace()?.root) || "No solution";
   const buildTarget = () => props.workspace()?.solution ?? startupProject();
@@ -56,6 +84,36 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
             </div>
             <div class="menu-item" onClick={() => (setMenu(false), props.actions.openWorkspace(true))}>
               <Icon name="folder-open" /> Open Folder…
+            </div>
+            <div class="menu-sep" />
+            <div class="menu-label">Open Recent</div>
+            <For each={props.recents()} fallback={<div class="menu-item disabled">(none)</div>}>
+              {(r) => (
+                <div class="menu-item" title={r.path} onClick={() => (setMenu(false), props.actions.openPath(r.path))}>
+                  <Icon name={r.kind === "solution" ? "layers" : "folder-open"} /> {base(r.path)}
+                  <span class="menu-hint">{r.path}</span>
+                </div>
+              )}
+            </For>
+            <Show when={props.recents().length > 0}>
+              <div class="menu-item" onClick={() => (setMenu(false), props.actions.clearRecent())}>
+                Clear Recent
+              </div>
+            </Show>
+            <div class="menu-sep" />
+            <div class="menu-item" onClick={() => (setMenu(false), props.actions.showShortcuts())}>
+              <Icon name="sparkles" /> Keyboard Shortcuts <span class="menu-hint">Ctrl+K Ctrl+S</span>
+            </div>
+            <div class="menu-sep" />
+            <div class="menu-item" onClick={() => props.actions.setRestoreSession(!props.actions.restoreSession())}>
+              <span class="menu-check">{props.actions.restoreSession() ? "✓" : ""}</span> Reopen last session on startup
+            </div>
+            <div class="menu-item" onClick={() => (setMenu(false), props.actions.resetLayout())}>
+              Reset Layout
+            </div>
+            <div class="menu-sep" />
+            <div class="menu-item" onClick={() => (setMenu(false), props.actions.checkUpdates())}>
+              Check for Updates…
             </div>
           </div>
         </Show>

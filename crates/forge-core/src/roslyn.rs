@@ -129,6 +129,68 @@ pub fn install(tool_dir: &Path) -> io::Result<PathBuf> {
     })
 }
 
+/// The .NET Framework BuildHost that Roslyn uses for legacy (non-SDK) projects
+/// cannot start from a path near MAX_PATH: the CLR fails on its `.exe.config`
+/// with `CLR error: 8007007a` (ERROR_INSUFFICIENT_BUFFER). The tool store layout
+/// alone adds ~170 characters, so on Windows the server payload is mirrored
+/// (hard links, falling back to copies) into `<tool_dir>\s\<version>` and
+/// launched from there. Returns that executable, or `None` if mirroring is not
+/// needed (non-Windows) or failed (the caller falls back to the shim).
+pub fn short_path_exe(tool_dir: &Path) -> Option<PathBuf> {
+    if !cfg!(windows) {
+        return None;
+    }
+    let exe_name = format!("{PACKAGE_ID}.exe");
+    let mirrors = tool_dir.join("s");
+    let dest = mirrors.join(PINNED_VERSION);
+    if dest.join(&exe_name).is_file() {
+        return Some(dest.join(exe_name));
+    }
+    let payload = find_dir_with(
+        &tool_dir.join(".store").join(PACKAGE_ID).join(PINNED_VERSION),
+        &exe_name,
+        6,
+    )?;
+    // Drop mirrors of other versions and any half-finished attempt.
+    if let Ok(rd) = std::fs::read_dir(&mirrors) {
+        for e in rd.flatten() {
+            let _ = std::fs::remove_dir_all(e.path());
+        }
+    }
+    let tmp = mirrors.join(format!("{PINNED_VERSION}.tmp"));
+    mirror_tree(&payload, &tmp).ok()?;
+    std::fs::rename(&tmp, &dest).ok()?;
+    dest.join(&exe_name).is_file().then(|| dest.join(exe_name))
+}
+
+fn find_dir_with(dir: &Path, file: &str, depth: u32) -> Option<PathBuf> {
+    if dir.join(file).is_file() {
+        return Some(dir.to_path_buf());
+    }
+    if depth == 0 {
+        return None;
+    }
+    std::fs::read_dir(dir)
+        .ok()?
+        .flatten()
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .find_map(|e| find_dir_with(&e.path(), file, depth - 1))
+}
+
+fn mirror_tree(from: &Path, to: &Path) -> io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for e in std::fs::read_dir(from)? {
+        let e = e?;
+        let (src, dst) = (e.path(), to.join(e.file_name()));
+        if e.file_type()?.is_dir() {
+            mirror_tree(&src, &dst)?;
+        } else if std::fs::hard_link(&src, &dst).is_err() {
+            std::fs::copy(&src, &dst)?;
+        }
+    }
+    Ok(())
+}
+
 /// Server command line. Flags verified against `roslyn-language-server
 /// --help` (5.13.0-1.26514.10): `--stdio`, `--telemetryLevel off` (mandatory),
 /// `--logLevel`, `--extensionLogDirectory`, `--clientProcessId`.

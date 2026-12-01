@@ -7,6 +7,7 @@
 //   conflict banner and are never modified without the user choosing.
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
+import { placementFor } from "./placement";
 import type { DockviewApi, IContentRenderer, ITabRenderer, DockviewPanelApi } from "dockview-core";
 import { monaco } from "./monaco";
 import { ipc, type EditDto, type ExternalChange } from "./ipc";
@@ -134,6 +135,7 @@ async function compare(doc: OpenDoc) {
   dock.getPanel(id)?.api.close();
   dock.addPanel({
     id,
+    position: placementFor("editor", ["solution", "git"]),
     component: "diff",
     title: `${doc.name} (disk ↔ yours)`,
     params: { docId: doc.id, disk },
@@ -361,6 +363,19 @@ export async function replaceDocumentText(path: string, text: string) {
   d.model.pushStackElement();
 }
 
+/** Close every document and diff tab (workspace switch). Asks once if any
+ * buffer is dirty; returns false if the user keeps them. */
+export async function closeAllDocuments(): Promise<boolean> {
+  const dirty = [...docs.values()].filter((d) => d.dirty);
+  if (dirty.length) {
+    const names = dirty.map((d) => d.name).join(", ");
+    const discard = await ask(`Unsaved changes in ${names}. Close and discard them?`, { title: "Forge", kind: "warning" });
+    if (!discard) return false;
+  }
+  for (const p of [...dock.panels]) if (/^(doc|diff):/.test(p.id)) p.api.close();
+  return true;
+}
+
 export const documentComponents = { document: documentPanel, diff: diffPanel };
 export const documentTabs = { document: documentTab };
 
@@ -542,6 +557,7 @@ export async function openDocument(path: string, at?: Reveal): Promise<void> {
   const doc = await ensureDoc(path);
   // Open in the editor area: next to other documents or the start page, or to
   // the right of the Solution Explorer if the editor area is empty.
+  const remembered = placementFor("editor", ["solution", "git"]);
   const anchor = dock.panels.find((p) => p.id.startsWith("doc:") || p.id === "welcome");
   const side = dock.getPanel("solution");
   dock.addPanel({
@@ -550,7 +566,9 @@ export async function openDocument(path: string, at?: Reveal): Promise<void> {
     tabComponent: "document",
     title: doc.name,
     params: { docId: doc.id },
-    position: anchor
+    position: remembered
+      ? remembered
+      : anchor
       ? { referencePanel: anchor.id, direction: "within" }
       : side
         ? { referencePanel: side.id, direction: "right" }
