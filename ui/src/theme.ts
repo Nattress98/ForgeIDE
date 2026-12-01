@@ -297,6 +297,7 @@ export const editorOptions: monaco.editor.IStandaloneEditorConstructionOptions =
   fontSize: 13,
   lineHeight: 20,
   minimap: { enabled: false },
+  glyphMargin: true,
   renderWhitespace: "boundary",
   renderLineHighlight: "line",
   guides: { indentation: true, bracketPairs: false },

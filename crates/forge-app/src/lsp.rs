@@ -78,7 +78,7 @@ fn emit(app: &AppHandle, state: &'static str, message: impl Into<String>, legend
 
 /// Forge's local data directory. `FORGE_DATA_DIR` overrides it so automated
 /// tests never touch (or record consent in) the user's real profile.
-fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
+pub fn data_dir(app: &AppHandle) -> Result<PathBuf, String> {
     if let Some(d) = std::env::var_os("FORGE_DATA_DIR") {
         return Ok(PathBuf::from(d));
     }

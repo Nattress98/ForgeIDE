@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod buildrun;
+mod debug;
 mod docs;
 mod find;
 mod lsp;
@@ -29,6 +30,7 @@ fn main() {
         .manage(buildrun::ProcState::default())
         .manage(terminal::TermState::default())
         .manage(lsp::LspState::default())
+        .manage(debug::DebugState::default())
         .setup(|app| {
             perf::start_watchdog(app.handle());
             workspace::prewarm_toolchain();
@@ -63,6 +65,18 @@ fn main() {
             lsp::lsp_consent,
             lsp::lsp_request,
             lsp::lsp_log,
+            debug::debug_start,
+            debug::debug_set_breakpoints,
+            debug::debug_continue,
+            debug::debug_next,
+            debug::debug_step_in,
+            debug::debug_step_out,
+            debug::debug_pause,
+            debug::debug_stop,
+            debug::debug_stack,
+            debug::debug_scopes,
+            debug::debug_variables,
+            debug::debug_evaluate,
             find::find_in_files,
             find::replace_in_files,
         ])
