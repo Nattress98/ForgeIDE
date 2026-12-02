@@ -12,6 +12,7 @@ pub mod diagnostics;
 pub mod discovery;
 pub mod documents;
 pub mod fssync;
+pub mod git;
 pub mod launch_settings;
 pub mod lsp;
 pub mod netcoredbg;
