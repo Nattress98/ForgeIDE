@@ -42,7 +42,7 @@ impl ProcState {
         }
     }
 
-    fn add(&self, c: Canceller) -> u32 {
+    pub(crate) fn add(&self, c: Canceller) -> u32 {
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         self.active.lock().expect("proc lock").insert(id, c);
         id
