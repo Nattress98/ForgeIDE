@@ -5,6 +5,7 @@ mod buildrun;
 mod debug;
 mod docs;
 mod find;
+mod git;
 mod lsp;
 mod perf;
 mod recent;
@@ -99,6 +100,15 @@ fn main() {
             window::set_titlebar,
             find::find_in_files,
             find::replace_in_files,
+            git::git_status,
+            git::git_show_head,
+            git::git_stage,
+            git::git_unstage,
+            git::git_commit,
+            git::git_branches,
+            git::git_switch,
+            git::git_pull,
+            git::git_push,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Forge");

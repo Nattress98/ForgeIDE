@@ -320,7 +320,7 @@ mod tests {
         let e = &status(&root).entries[0];
         assert_eq!((e.index, e.worktree), (None, Some('M')));
         assert_eq!(show_head(&root, &e.abs), "one\n");
-        stage(&root, &[e.abs.clone()]).unwrap();
+        stage(&root, std::slice::from_ref(&e.abs)).unwrap();
         assert_eq!(status(&root).entries[0].index, Some('M'));
         unstage(&root, &[]).unwrap();
         assert_eq!(status(&root).entries[0].index, None);
