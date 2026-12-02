@@ -19,7 +19,7 @@ import {
 } from "./debugui";
 import { claudeState, headroomEnabled, headroomPort, headroomStats, toggleHeadroom } from "./terminal";
 import { toggleTheme } from "./theme";
-import { lspConsent, lspStatus, setLspStatus } from "./lsp";
+import { lspConsent, lspStatus, setLspStatus, tsConsent, tsStatus } from "./lsp";
 import { Icon, type IconName } from "./icon";
 import { runAllTests } from "./testui";
 
@@ -270,6 +270,7 @@ export function StatusBar(props: { workspace: Accessor<Workspace | undefined> })
           </span>
         </Show>
         <LspStatusItem />
+        <TsStatusItem />
         <Show when={headroomPort() !== null}>
           <span class="status-item" title={headroomTitle()}>
             {headroomLabel()}
@@ -337,9 +338,60 @@ function LspStatusItem() {
   );
 }
 
-/** Licence consent for the Roslyn language server (D4): shown once, before
- * anything is downloaded. */
+/** TypeScript / JavaScript server status; hidden until a JS/TS file is opened. */
+function TsStatusItem() {
+  const s = () => tsStatus();
+  const busy = () => ["installing", "starting"].includes(s().state);
+  return (
+    <Show when={s().state !== "off"}>
+      <span class={`status-item lsp-${s().state}`} title={s().message}>
+        <Show when={busy()}>
+          <Icon name="loader" class="spin" />{" "}
+        </Show>
+        {s().state === "ready" ? "TypeScript ready" : s().state === "needsConsent" ? "TypeScript: needs your OK" : s().state === "error" ? "TypeScript error" : "TypeScript: " + s().state + "…"}
+      </span>
+    </Show>
+  );
+}
+
+/** Licence consent for the Roslyn and TypeScript language servers (D4): shown
+ * once, before anything is downloaded. */
 export function LspConsentBar() {
+  return (
+    <>
+      <TsConsentBar />
+      <RoslynConsentBar />
+    </>
+  );
+}
+
+function TsConsentBar() {
+  return (
+    <>
+    <Show when={tsStatus().state === "error" && tsStatus().message.startsWith("Node.js was not found")}>
+      <div class="infobar">
+        <Icon name="triangle-alert" />
+        <div class="infobar-text">{tsStatus().message}</div>
+      </div>
+    </Show>
+    <Show when={tsStatus().state === "needsConsent"}>
+      <div class="infobar">
+        <Icon name="sparkles" />
+        <div class="infobar-text">
+          <b>Enable TypeScript / JavaScript IntelliSense?</b> Forge uses {tsStatus().server} {tsStatus().version} and TypeScript (both Apache-2.0
+          licence), installed once with npm into Forge's app data. Requires Node.js on PATH. Projects that have their own TypeScript use it.
+        </div>
+        <button class="primary" onClick={() => void tsConsent(true)}>
+          Accept and enable
+        </button>
+        <button onClick={() => void tsConsent(false)}>Not now</button>
+      </div>
+    </Show>
+    </>
+  );
+}
+
+function RoslynConsentBar() {
   return (
     <Show when={lspStatus().state === "needsConsent"}>
       <div class="infobar">

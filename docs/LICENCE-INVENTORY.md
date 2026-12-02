@@ -40,6 +40,8 @@ Distribution key:
 |---|---|---|---|---|
 | roslyn-language-server (+ per-RID packages) | 5.13.0-1.26514.10 | MIT (nuspec), **requireLicenseAcceptance=true** | V\* | **Ships Microsoft.VisualStudio.Telemetry / RemoteControl / Utilities.Internal, which carry VS licence terms when published standalone. Notices file covers only Roslyn. → Legal review.** Launch with `--telemetryLevel off`. |
 | csharp-ls (fallback) | 0.29.0 | MIT | R | Needs .NET 11 SDK; single maintainer |
+| typescript-language-server (npm, SLICE-15) | 5.3.0 (pinned; `forge_core::tsls::SERVER_VERSION`) | Apache-2.0 (npm registry metadata; not MIT) | V\* | Installed on first use after consent with `npm install --prefix <data>/tsls`; requires Node >= 20 on PATH. Newer 6.x needs Node >= 22.22, so 5.3.0 is pinned. |
+| typescript (npm, SLICE-15 fallback tsserver) | 5.9.3 (pinned; `TYPESCRIPT_VERSION`) | Apache-2.0 (npm registry metadata) | V\* | Used only when the workspace has no `node_modules/typescript`; a workspace's own `typescript/lib/tsserver.js` is preferred. Same install as above. |
 | Microsoft.NETFramework.ReferenceAssemblies | 1.0.3 | MIT (links to microsoft/dotnet LICENSE) | V\* | Fetched by the user's own `dotnet restore` |
 | nuget.exe (optional, packages.config) | — | ? (NuGet client Apache-2.0; distribution terms to check) | ? | Only if D7 accepts the packages.config workaround |
 

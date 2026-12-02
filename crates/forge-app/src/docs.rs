@@ -195,6 +195,9 @@ fn language_for(path: &Path) -> &'static str {
     if name == "dockerfile" || name.ends_with(".dockerfile") {
         return "dockerfile";
     }
+    if ext == "json" && (name.starts_with("tsconfig") || name.starts_with("jsconfig")) {
+        return "jsonc"; // tsconfig/jsconfig allow comments
+    }
     match ext.as_str() {
         "cs" | "csx" | "cake" => "csharp",
         "fs" | "fsi" | "fsx" => "fsharp",
@@ -203,7 +206,8 @@ fn language_for(path: &Path) -> &'static str {
         "csproj" | "vbproj" | "fsproj" | "props" | "targets" | "slnx" | "xml" | "config"
         | "xaml" | "axaml" | "resx" | "nuspec" | "projitems" | "shproj" | "manifest"
         | "runsettings" | "ruleset" => "xml",
-        "json" | "jsonc" | "json5" => "json",
+        "json" | "json5" => "json",
+        "jsonc" => "jsonc",
         "ps1" | "psm1" | "psd1" => "powershell",
         "cmd" | "bat" => "bat",
         "sh" | "bash" => "shell",
@@ -212,8 +216,10 @@ fn language_for(path: &Path) -> &'static str {
         "md" | "markdown" => "markdown",
         "html" | "htm" => "html",
         "css" | "scss" | "less" => "css",
-        "js" | "mjs" | "cjs" | "jsx" => "javascript",
-        "ts" | "mts" | "cts" | "tsx" => "typescript",
+        "js" | "mjs" | "cjs" => "javascript",
+        "jsx" => "javascriptreact",
+        "ts" | "mts" | "cts" => "typescript",
+        "tsx" => "typescriptreact",
         "sql" => "sql",
         _ => "plaintext",
     }
