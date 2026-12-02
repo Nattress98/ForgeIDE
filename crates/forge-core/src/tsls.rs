@@ -197,7 +197,9 @@ pub fn initialization_options(tsserver: &Path) -> serde_json::Value {
         "hostInfo": "forge",
         "tsserver": {
             "path": tsserver.to_string_lossy(),
-            "logVerbosity": "off",
+            // Set FORGE_TSSERVER_LOG=<dir> to get verbose tsserver logs (diagnostics only).
+            "logVerbosity": if std::env::var_os("FORGE_TSSERVER_LOG").is_some() { "verbose" } else { "off" },
+            "logDirectory": std::env::var("FORGE_TSSERVER_LOG").ok(),
         },
         "preferences": {
             "includeCompletionsForModuleExports": true,

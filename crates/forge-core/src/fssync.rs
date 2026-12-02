@@ -13,7 +13,7 @@ use std::time::{Duration, SystemTime};
 
 use notify::event::{ModifyKind, RenameMode};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode};
-use notify_debouncer_full::{DebounceEventResult, Debouncer, RecommendedCache, new_debouncer};
+use notify_debouncer_full::{Config, DebounceEventResult, Debouncer, NoCache, new_debouncer_opt};
 
 use crate::documents::{Hash, hash_bytes};
 
@@ -90,7 +90,7 @@ pub fn normalize_path(path: &Path) -> PathBuf {
 /// Recursive, debounced watcher over a workspace root.
 pub struct WorkspaceWatcher {
     root: PathBuf,
-    _debouncer: Debouncer<RecommendedWatcher, RecommendedCache>,
+    _debouncer: Debouncer<RecommendedWatcher, NoCache>,
 }
 
 impl WorkspaceWatcher {
@@ -107,8 +107,13 @@ impl WorkspaceWatcher {
         let (tx, rx) = mpsc::channel();
         let filter_root = root.clone();
         let ignore = config.ignore_dirs;
-        let mut debouncer =
-            new_debouncer(config.debounce, None, move |res: DebounceEventResult| {
+        // NoCache: on Windows the default cache (FileIdMap) walks the entire tree on
+        // `watch`, node_modules included, which took ~2 minutes on a large mixed
+        // .NET + Node folder. The OS already pairs rename from/to events there, and
+        // the Reconciler covers anything missed.
+        let mut debouncer = new_debouncer_opt::<_, RecommendedWatcher, NoCache>(
+            Config::default().with_timeout(config.debounce),
+            move |res: DebounceEventResult| {
                 // Errors (e.g. overflow) are recoverable via the Reconciler; nothing to forward.
                 if let Ok(events) = res {
                     for ev in events {
@@ -120,7 +125,9 @@ impl WorkspaceWatcher {
                         }
                     }
                 }
-            })?;
+            },
+            NoCache::new(),
+        )?;
         debouncer.watch(&root, RecursiveMode::Recursive)?;
         Ok((
             Self {
