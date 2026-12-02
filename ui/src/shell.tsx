@@ -19,6 +19,7 @@ import { claudeState, headroomEnabled, headroomPort, headroomStats, toggleHeadro
 import { toggleTheme } from "./theme";
 import { lspConsent, lspStatus, setLspStatus } from "./lsp";
 import { Icon, type IconName } from "./icon";
+import { runAllTests } from "./testui";
 
 const base = (p: string | null | undefined) => (p ? (p.split(/[\\/]/).pop() ?? p) : "");
 const stem = (p: string | null | undefined) => base(p).replace(/\.(sln|slnx|csproj|vbproj|fsproj)$/i, "");
@@ -164,8 +165,9 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
           <IconButton icon="arrow-up-from-line" title="Step out (Shift+F11)" disabled={debugState() !== "paused"} onClick={() => void debugStepOut()} />
           <IconButton icon="square" cls="stop" title="Stop debugging (Shift+F5)" onClick={() => void debugStop()} />
         </Show>
+        <IconButton icon="flask-conical" title="Run All Tests (Ctrl+R, A)" disabled={!!running()} onClick={() => void runAllTests()} />
         <span class="divider" />
-        <IconButton icon="save" title="Save (Ctrl+S)" onClick={props.actions.saveActive} />
+        <IconButton icon="save"title="Save (Ctrl+S)" onClick={props.actions.saveActive} />
         <IconButton icon="search" title="Go to All: files, types, members (Ctrl+T)" onClick={() => props.actions.showPanel("goto")} />
         <IconButton icon="sun-moon" title="Toggle light/dark theme" onClick={toggleTheme} />
         <button class="claude-btn" onClick={() => props.actions.showPanel("claude")} title="Claude Code">
@@ -181,6 +183,7 @@ const ACTIVITY_TOP = [
   { id: "git", icon: "git-branch" as IconName, title: "Git" },
   { id: "find", icon: "search" as IconName, title: "Find in Files (Ctrl+Shift+F)" },
   { id: "problems", icon: "triangle-alert" as IconName, title: "Problems" },
+  { id: "tests", icon: "flask-conical" as IconName, title: "Tests (Run All: Ctrl+R, A)" },
 ];
 const ACTIVITY_BOTTOM = [
   { id: "terminal", icon: "terminal" as IconName, title: "Terminal" },

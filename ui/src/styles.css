@@ -1564,3 +1564,123 @@ html[data-theme="light"] body {
   margin-top: 6px;
   color: var(--fg-dim);
 }
+
+/* ----------------------------------------------------- tests panel */
+
+.tests {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-side);
+}
+.tests-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--border);
+}
+.tests-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  background: var(--bg-elev);
+  color: var(--fg);
+  border: 1px solid var(--border-strong);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.tests-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.tests-summary {
+  color: var(--fg-muted);
+}
+.tests-body {
+  flex: 1;
+  overflow: auto;
+}
+.test-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.test-row:hover,
+.test-row.sel {
+  background: var(--bg-elev);
+}
+.test-item {
+  padding-left: 28px;
+}
+.test-project {
+  font-weight: 600;
+}
+.test-empty {
+  padding-left: 28px;
+  color: var(--fg-dim);
+  cursor: default;
+}
+.test-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.test-meta {
+  color: var(--fg-muted);
+  font-weight: normal;
+}
+.test-run {
+  display: inline-flex;
+  background: none;
+  border: none;
+  color: var(--fg-muted);
+  cursor: pointer;
+  padding: 0 2px;
+}
+.test-run:hover:not(:disabled) {
+  color: var(--accent);
+}
+.test-run:disabled {
+  opacity: 0.35;
+}
+.t-passed {
+  color: var(--ok);
+}
+.t-failed {
+  color: var(--err);
+}
+.t-skipped {
+  color: var(--warn);
+}
+.test-detail {
+  margin: 0 10px 6px 28px;
+  padding: 6px 10px;
+  background: var(--bg);
+  border-left: 2px solid var(--err);
+  overflow: auto;
+}
+.test-detail pre {
+  margin: 0 0 6px;
+  white-space: pre-wrap;
+  font: inherit;
+}
+.test-stdout {
+  color: var(--fg-muted);
+}
+.test-frame {
+  white-space: pre;
+  color: var(--fg-muted);
+}
+.test-frame.link {
+  color: var(--accent);
+  cursor: pointer;
+}
+.test-frame.link:hover {
+  text-decoration: underline;
+}

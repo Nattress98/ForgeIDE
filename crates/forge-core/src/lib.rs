@@ -23,6 +23,7 @@ pub mod roslyn;
 pub mod run;
 pub mod solution;
 pub mod term;
+pub mod testing;
 pub mod textsearch;
 pub mod toolchain;
 

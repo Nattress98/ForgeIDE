@@ -36,6 +36,7 @@ import { initShortcuts, openShortcuts } from "./shortcuts";
 import { initGoTo, openGoTo } from "./goto";
 import { GitPanel, initGit } from "./gitpanel";
 import { FindPanel, findTestApi, initFind, openFind } from "./findpanel";
+import { TestsPanel, initTests, runAllTests } from "./testui";
 import { applyTheme, editorOptions, theme } from "./theme";
 import { Icon } from "./icon";
 import { checkForUpdates } from "./updater";
@@ -132,8 +133,8 @@ function resetLayout() {
 async function loadWorkspace(path: string) {
   // Tabs from the previous workspace don't belong to the new one.
   if (workspace() && !(await closeAllDocuments())) return workspace();
-  setStatus(`Loading ${path}…`);
-  setLoading(`Opening ${path}…`);
+  setStatus(`Loading ${path}â€¦`);
+  setLoading(`Opening ${path}â€¦`);
   // The Claude session belongs to the old workspace; the core stops it, and
   // the panel is reopened against the new one below, in the same group so the
   // layout's sizes survive. With no previous workspace there is no session, and
@@ -155,7 +156,7 @@ async function loadWorkspace(path: string) {
     refreshRecents();
     await nextFrame();
     await nextFrame(); // explorer rendered
-    setLoading("Loading projects (IntelliSense)…");
+    setLoading("Loading projects (IntelliSense)â€¦");
     await waitForLsp(20000);
     return ws;
   } catch (e) {
@@ -243,6 +244,7 @@ const PANELS: Record<string, { title: string; component: string; position?: (api
   output: { title: "Output", component: "output" },
   problems: { title: "Problems", component: "problems" },
   find: { title: "Find Results", component: "find", position: () => ({ direction: "below" }) },
+  tests: { title: "Tests", component: "tests", position: () => ({ direction: "below" }) },
   locals: { title: "Locals", component: "locals", position: () => ({ direction: "below" }) },
   callstack: { title: "Call Stack", component: "callstack", position: () => ({ direction: "below" }) },
   watch: { title: "Watch", component: "watch", position: () => ({ direction: "below" }) },
@@ -257,6 +259,7 @@ const GROUP_OF: Record<string, string[]> = {
   output: ["terminal", "problems", "find"],
   problems: ["terminal", "output", "find"],
   find: ["output", "terminal", "problems"],
+  tests: ["output", "terminal", "problems", "find"],
   locals: ["callstack", "watch", "output", "terminal", "problems", "find"],
   callstack: ["locals", "watch", "output", "terminal", "problems", "find"],
   watch: ["locals", "callstack", "output", "terminal", "problems", "find"],
@@ -343,6 +346,8 @@ api = createDockview(document.getElementById("dock")!, {
         return solidPanel(() => <ProblemsPanel />);
       case "find":
         return solidPanel(() => <FindPanel />);
+      case "tests":
+        return solidPanel(() => <TestsPanel workspaceKey={() => workspace()?.root} />);
       case "locals":
         return solidPanel(() => <LocalsPanel />);
       case "callstack":
@@ -363,6 +368,7 @@ initEditorCommands();
 initGoTo(() => workspace()?.root);
 initGit(() => workspace()?.root);
 initFind(() => workspace()?.root, () => showPanel(api, "find"));
+initTests(() => workspace()?.root, () => workspace()?.solution ?? undefined, () => showPanel(api, "tests"));
 setPanelActivator((id) => api.getPanel(id)?.api.setActive());
 initDebug({
   showPanels: () => {
@@ -410,6 +416,7 @@ setTimeout(() => void checkForUpdates(false), 5000);
 
 // VS-style global shortcuts (capture phase so the editor can't swallow them).
 let chordK = false;
+let chordR = false;
 for (const [keys, title] of [
   ["Ctrl+Shift+B", "Build"],
   ["Ctrl+F5", "Run startup project"],
@@ -424,6 +431,7 @@ for (const [keys, title] of [
   ["Ctrl+Shift+H", "Replace in Files"],
   ["Ctrl+S", "Save"],
   ["Ctrl+K, Ctrl+S", "Keyboard Shortcuts"],
+  ["Ctrl+R, A", "Run All Tests"],
 ])
   registerShortcut({ keys, title, category: "Forge" });
 
@@ -437,6 +445,20 @@ window.addEventListener(
       e.preventDefault();
       e.stopPropagation();
       openShortcuts();
+      return;
+    }
+    if (chordR && !ctrl && !e.altKey && !e.shiftKey && key === "a") {
+      chordR = false;
+      e.preventDefault();
+      e.stopPropagation();
+      void runAllTests();
+      return;
+    }
+    chordR = ctrl && !e.shiftKey && !e.altKey && key === "r";
+    // Ctrl+R would reload the webview; it is the first key of the Run Tests chord.
+    if (chordR) {
+      e.preventDefault();
+      e.stopPropagation();
       return;
     }
     chordK = ctrl && !e.shiftKey && !e.altKey && key === "k";

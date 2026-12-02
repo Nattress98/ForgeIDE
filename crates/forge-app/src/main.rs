@@ -10,6 +10,7 @@ mod lsp;
 mod perf;
 mod recent;
 mod terminal;
+mod testrun;
 mod window;
 mod workspace;
 
@@ -71,6 +72,8 @@ fn main() {
             buildrun::run_start,
             buildrun::proc_cancel,
             buildrun::launch_profiles,
+            testrun::test_discover,
+            testrun::test_start,
             terminal::term_open_shell,
             terminal::claude_open,
             terminal::headroom_status,

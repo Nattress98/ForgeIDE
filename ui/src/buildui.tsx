@@ -22,7 +22,8 @@ type ProcEvent =
 const MAX_LINES = 5000;
 const [lines, setLines] = createSignal<string[]>([]);
 const [problems, setProblems] = createSignal<Diagnostic[]>([]);
-const [running, setRunning] = createSignal<{ id: number; kind: "build" | "run" } | null>(null);
+const [running, setRunning] = createSignal<{ id: number; kind: "build" | "run" | "test" } | null>(null);
+export { setRunning };
 export const [configuration, setConfiguration] = createSignal("Debug");
 export const [startupProject, setStartupProject] = createSignal<string | null>(null);
 export { running };
