@@ -22,13 +22,14 @@ const file = path.join(work, "Program.cs");
 const lf = (s) => s.replace(/\r\n/g, "\n");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const wv2Dir = fs.mkdtempSync(path.join(os.tmpdir(), "forge-wv2-"));
 const app = spawn(exe, [], {
   env: {
     ...process.env,
     WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS: `--remote-debugging-port=${port}`,
     // Own WebView2 profile: works alongside a running Forge and isolates
     // tests from saved layouts.
-    WEBVIEW2_USER_DATA_FOLDER: fs.mkdtempSync(path.join(os.tmpdir(), "forge-wv2-")),
+    WEBVIEW2_USER_DATA_FOLDER: wv2Dir,
   },
   // Forge's own output goes to the job log so CI failures are diagnosable.
   stdio: ["ignore", "inherit", "inherit"],
@@ -65,7 +66,9 @@ async function connect() {
     } catch {}
     await sleep(250);
   }
-  throw new Error(`Forge page did not appear on the DevTools port; targets: ${lastTargets}`);
+  // Chromium writes DevToolsActivePort into the profile when the debug server starts.
+  const profile = fs.readdirSync(wv2Dir, { recursive: true }).filter((f) => /DevToolsActivePort|Local State$/.test(f));
+  throw new Error(`Forge page did not appear on the DevTools port ${port}; targets: ${lastTargets}; profile files: ${JSON.stringify(profile)}`);
 }
 
 async function evaluate(expression) {
