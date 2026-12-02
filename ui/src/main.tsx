@@ -1,3 +1,4 @@
+import { activeSolution, resetRoots, setRootsSource } from "./roots";
 import "./vendor/dockview.css";
 import { createDockview, type AddPanelOptions, type DockviewApi, type IContentRenderer } from "dockview-core";
 import { invoke } from "@tauri-apps/api/core";
@@ -49,6 +50,7 @@ mark(`ui-modules-loaded (${location.origin})`);
 const LAYOUT_KEY = "forge.layout.v4";
 
 const [workspace, setWorkspace] = createSignal<Workspace>();
+setRootsSource(workspace);
 const [status, setStatus] = createSignal("");
 const [activePanel, setActivePanel] = createSignal<string>();
 setTerminalWorkspace(() => workspace()?.root);
@@ -145,6 +147,7 @@ async function loadWorkspace(path: string) {
   if (claude) api.removePanel(claude, { removeEmptyGroup: false });
   try {
     const ws = await ipc.openWorkspace(path);
+    resetRoots();
     setWorkspace(ws);
     sessionPath = path;
     saveSession();
@@ -381,14 +384,14 @@ initProjects({
   reload: async (created) => {
     const ws = workspace();
     if (!ws) return created ? loadWorkspace(created.replace(/[\\/][^\\/]*$/, "")).catch(() => {}) : undefined;
-    const fresh = await ipc.openWorkspace(ws.solution ?? ws.root);
+    const fresh = await ipc.openWorkspace(ws.tree.kind === "dir" ? ws.root : (ws.solution ?? ws.root));
     setWorkspace(fresh);
     return fresh;
   },
 });
 initGit(() => workspace()?.root);
 initFind(() => workspace()?.root, () => showPanel(api, "find"));
-initTests(() => workspace()?.root, () => workspace()?.solution ?? undefined, () => showPanel(api, "tests"));
+initTests(() => workspace()?.root, () => activeSolution() ?? undefined, () => showPanel(api, "tests"));
 setPanelActivator((id) => api.getPanel(id)?.api.setActive());
 initDebug({
   showPanels: () => {
@@ -482,7 +485,7 @@ window.addEventListener(
       return;
     }
     chordK = ctrl && !e.shiftKey && !e.altKey && key === "k";
-    const buildTarget = workspace()?.solution ?? startupProject();
+    const buildTarget = activeSolution() ?? startupProject();
     const handled = () => (e.preventDefault(), e.stopPropagation());
     if (handleDebugKey(e, startupProject())) {
       handled();

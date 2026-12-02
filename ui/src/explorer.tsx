@@ -5,7 +5,8 @@
 // "Go to File").
 import { listen } from "@tauri-apps/api/event";
 import { For, Show, createEffect, createResource, createSignal, onCleanup, type Accessor } from "solid-js";
-import { ipc, type DirEntry, type Support, type TreeNode, type Workspace } from "./ipc";
+import { ipc, type DirEntry, type RootInfo, type Support, type TreeNode, type Workspace } from "./ipc";
+import { reveal, revealInTree, setShowAllFiles, showAllFiles } from "./roots";
 import { activeInfo, openDocument } from "./documents";
 import { setStartupProject, startupProject } from "./buildui";
 import { iconFor } from "./icons";
@@ -92,6 +93,21 @@ function DirListing(props: { dir: string; depth: number }) {
 
 function EntryRow(props: { entry: DirEntry; depth: number }) {
   const [open, setOpen] = createSignal(false);
+  let rowEl: HTMLDivElement | undefined;
+  // "Reveal in tree": expand ancestors of the revealed path; highlight and scroll to the target.
+  const [flash, setFlash] = createSignal(false);
+  createEffect(() => {
+    const r = reveal();
+    if (!r) return;
+    const target = norm(r.path);
+    const mine = norm(props.entry.path);
+    if (props.entry.isDir && target.startsWith(mine + "/")) setOpen(true);
+    else if (target === mine) {
+      setFlash(true);
+      setTimeout(() => rowEl?.scrollIntoView({ block: "center" }), 0);
+      setTimeout(() => setFlash(false), 1800);
+    }
+  });
   const active = () => !props.entry.isDir && activeInfo()?.path && norm(activeInfo()!.path) === norm(props.entry.path);
   // A solution file in a folder workspace expands in place into its projects.
   const isSln = !props.entry.isDir && /\.slnx?$/i.test(props.entry.name);
@@ -105,7 +121,8 @@ function EntryRow(props: { entry: DirEntry; depth: number }) {
   return (
     <>
       <div
-        class={`tree-row ${active() ? "active" : ""}`}
+        ref={rowEl}
+        class={`tree-row ${active() ? "active" : ""} ${flash() ? "flash" : ""}`}
         style={indent(props.depth)}
         onClick={click}
         onDblClick={() => isSln && void openDocument(props.entry.path)}
@@ -203,6 +220,46 @@ function NodeRow(props: { node: TreeNode; depth: number }) {
   );
 }
 
+/** A detected workspace root in the "Projects" section. Chevron expands; the name reveals it in the folder tree. */
+function RootRow(props: { root: RootInfo }) {
+  const r = props.root;
+  const [open, setOpen] = createSignal(false);
+  const isSln = r.kind === "dotnet";
+  const [sln] = createResource(() => isSln && open() && r.path, (p) => ipc.solutionTree(p).catch(() => undefined));
+  return (
+    <>
+      <div
+        class="tree-row root-row"
+        style={indent(0)}
+        onClick={() => setOpen(!open())}
+        onContextMenu={(e) => isSln && showContextMenu(e, solutionItems())}
+        title={`${r.path}\n${isSln ? "C# solution" : "Node / TypeScript package"} · Click: expand · Click name: reveal in folder tree`}
+      >
+        <Chevron open={open()} />
+        <Icon name={isSln ? "layers" : "hexagon"} class={`fi ${isSln ? "fi-sln" : "fi-node"}`} />
+        <span
+          class="tree-label root-name"
+          onClick={(e) => (e.stopPropagation(), revealInTree(r.path))}
+          title="Reveal in folder tree"
+        >
+          {r.name}
+        </span>
+        <span class="root-kind">{isSln ? "C#" : "Node"}</span>
+      </div>
+      <Show when={open()}>
+        <Show when={isSln}>
+          <Show when={sln()}>
+            <For each={sln()!.children}>{(c) => <NodeRow node={c} depth={1} />}</For>
+          </Show>
+        </Show>
+        <Show when={!isSln}>
+          <DirListing dir={r.path} depth={1} />
+        </Show>
+      </Show>
+    </>
+  );
+}
+
 function SearchResults(props: { root: string; query: string }) {
   const [hits, setHits] = createSignal<{ name: string; path: string; relative: string }[]>([]);
   createEffect(() => {
@@ -256,7 +313,37 @@ export function Explorer(props: { workspace: Accessor<Workspace | undefined>; st
               />
             </div>
             <div class="tree">
-              <Show when={query().trim()} fallback={ws.tree.kind === "dir" ? <DirListing dir={ws.root} depth={0} /> : <NodeRow node={ws.tree} depth={0} />}>
+              <Show
+                when={query().trim()}
+                fallback={
+                  ws.tree.kind === "dir" ? (
+                    <>
+                      <Show when={ws.roots.length > 0}>
+                        <div class="section-head">
+                          <span>Projects</span>
+                          <button class="link-btn" onClick={() => setShowAllFiles(!showAllFiles())} title="Toggle between detected projects and the full folder tree">
+                            {showAllFiles() ? "Projects only" : "Show all files"}
+                          </button>
+                        </div>
+                        <For each={ws.roots}>{(r) => <RootRow root={r} />}</For>
+                        <Show when={ws.rootsTruncated}>
+                          <div class="tree-row muted" style={indent(0)}>Root detection hit its time limit; some projects may be missing.</div>
+                        </Show>
+                        <Show when={showAllFiles()}>
+                          <div class="section-head">
+                            <span>{ws.tree.name}</span>
+                          </div>
+                        </Show>
+                      </Show>
+                      <Show when={ws.roots.length === 0 || showAllFiles()}>
+                        <DirListing dir={ws.root} depth={0} />
+                      </Show>
+                    </>
+                  ) : (
+                    <NodeRow node={ws.tree} depth={0} />
+                  )
+                }
+              >
                 <SearchResults root={ws.root} query={query().trim()} />
               </Show>
             </div>

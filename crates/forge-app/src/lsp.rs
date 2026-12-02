@@ -45,7 +45,10 @@ struct Session {
 #[derive(Clone)]
 struct Target {
     root: PathBuf,
-    solution: Option<PathBuf>,
+    /// Every detected solution. Exactly one -> `solution/open` (as before).
+    /// Several -> a single server with `project/open` for their union (see `run`).
+    solutions: Vec<PathBuf>,
+    /// Loadable projects (union over `solutions`, or loose projects if none).
     projects: Vec<PathBuf>,
 }
 
@@ -118,16 +121,16 @@ pub fn stop(app: &AppHandle) {
 pub fn workspace_opened(
     app: &AppHandle,
     root: &Path,
-    solution: Option<PathBuf>,
+    solutions: Vec<PathBuf>,
     projects: Vec<PathBuf>,
 ) {
     let state = app.state::<LspState>();
     let target = Target {
         root: root.to_path_buf(),
-        solution,
+        solutions,
         projects,
     };
-    if target.solution.is_none() && target.projects.is_empty() {
+    if target.solutions.is_empty() && target.projects.is_empty() {
         emit(app, "off", "No C#/VB projects in this workspace", None);
         return;
     }
@@ -246,9 +249,10 @@ fn run(app: &AppHandle, t: &Target, generation: u64) -> Result<Exit, String> {
 
     // The server does not restore packages itself.
     emit(app, "restoring", "Restoring NuGet packages…", None);
-    let targets: Vec<&Path> = match &t.solution {
-        Some(s) => vec![s.as_path()],
-        None => t.projects.iter().map(PathBuf::as_path).collect(),
+    let targets: Vec<&Path> = if t.solutions.is_empty() {
+        t.projects.iter().map(PathBuf::as_path).collect()
+    } else {
+        t.solutions.iter().map(PathBuf::as_path).collect()
     };
     for target in targets {
         if stale() {
@@ -299,9 +303,17 @@ fn run(app: &AppHandle, t: &Target, generation: u64) -> Result<Exit, String> {
         .map(|l| json!({ "tokenTypes": l.token_types, "tokenModifiers": l.token_modifiers }));
 
     emit(app, "loading", "Loading projects…", legend.clone());
-    match &t.solution {
-        Some(s) => roslyn::open_solution(&client, s),
-        None => roslyn::open_projects(&client, &t.projects),
+    // Multi-solution folders: ONE Roslyn server with `project/open` for the union
+    // of all solutions' projects, rather than one server per solution. Roslyn's
+    // `solution/open` accepts a single solution, but its workspace is
+    // project-based, so a project list covers every solution at once; this keeps
+    // one process (memory), one document owner (docs.rs sends each didOpen to a
+    // single client, no routing table) and lets projects shared between
+    // solutions load once. Cost: solution-level configuration/filters are not
+    // applied in that mode. A single solution still uses `solution/open`.
+    match t.solutions.as_slice() {
+        [s] => roslyn::open_solution(&client, s),
+        _ => roslyn::open_projects(&client, &t.projects),
     }
     .map_err(|e| e.to_string())?;
 

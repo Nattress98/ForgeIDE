@@ -21,7 +21,17 @@ export interface TreeNode {
   support: Support | null;
   missing: boolean;
 }
+/** SLICE-14: a detected workspace root. `path` = .sln/.slnx file (dotnet) or package directory (node). */
+export interface RootInfo {
+  kind: "dotnet" | "node";
+  path: string;
+  name: string;
+  /** dotnet only: project files listed by the solution. */
+  projects: string[];
+}
 export interface Workspace {
+  roots: RootInfo[];
+  rootsTruncated: boolean;
   root: string;
   solution: string | null;
   tree: TreeNode;
