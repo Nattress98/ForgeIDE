@@ -28,6 +28,7 @@ pub mod term;
 pub mod testing;
 pub mod textsearch;
 pub mod toolchain;
+pub mod tsls;
 
 /// Forge version, taken from the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

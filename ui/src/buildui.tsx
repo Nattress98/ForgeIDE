@@ -22,6 +22,17 @@ type ProcEvent =
 const MAX_LINES = 5000;
 const [lines, setLines] = createSignal<string[]>([]);
 const [problems, setProblems] = createSignal<Diagnostic[]>([]);
+/** Editor diagnostics pushed by language servers (TypeScript), per file. */
+const [editorProblems, setEditorProblems] = createSignal<Map<string, Diagnostic[]>>(new Map());
+export function setEditorDiagnostics(file: string, diags: Diagnostic[]) {
+  setEditorProblems((m) => {
+    const next = new Map(m);
+    if (diags.length) next.set(file, diags);
+    else next.delete(file);
+    return next;
+  });
+}
+const allProblems = () => [...problems(), ...[...editorProblems().values()].flat()];
 const [running, setRunning] = createSignal<{ id: number; kind: "build" | "run" | "test" } | null>(null);
 export { setRunning };
 export const [configuration, setConfiguration] = createSignal("Debug");
@@ -180,8 +191,8 @@ export function ProblemsPanel() {
   const name = (p: string | null) => (p ? p.split(/[\\/]/).pop() : "");
   return (
     <div class="problems">
-      <Show when={problems().length} fallback={<div class="placeholder">No problems.</div>}>
-        <For each={problems()}>
+      <Show when={allProblems().length} fallback={<div class="placeholder">No problems.</div>}>
+        <For each={allProblems()}>
           {(d) => (
             <div class={`problem ${d.severity.toLowerCase()}`} onClick={() => open(d)} title={d.file ?? ""}>
               <span class="sev">{d.severity === "Error" ? "✖" : d.severity === "Warning" ? "▲" : "ℹ"}</span>

@@ -12,6 +12,7 @@ mod projects;
 mod recent;
 mod terminal;
 mod testrun;
+mod tsls;
 mod window;
 mod workspace;
 
@@ -46,6 +47,7 @@ fn main() {
         .manage(buildrun::ProcState::default())
         .manage(terminal::TermState::default())
         .manage(lsp::LspState::default())
+        .manage(tsls::TsState::default())
         .manage(debug::DebugState::default())
         .setup(|app| {
             perf::start_watchdog(app.handle());
@@ -87,6 +89,8 @@ fn main() {
             lsp::lsp_consent,
             lsp::lsp_request,
             lsp::lsp_log,
+            tsls::ts_status,
+            tsls::ts_consent,
             debug::debug_start,
             debug::debug_set_breakpoints,
             debug::debug_continue,

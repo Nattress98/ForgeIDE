@@ -103,6 +103,7 @@ fn has_consent(app: &AppHandle) -> bool {
 /// `shutdown`/`exit`, killing the tree after a short timeout) and abandon any
 /// start-up in flight.
 pub fn stop(app: &AppHandle) {
+    crate::tsls::stop(app);
     let state = app.state::<LspState>();
     state.generation.fetch_add(1, Ordering::SeqCst);
     *state.pending.lock().expect("lsp pending") = None;
@@ -121,6 +122,7 @@ pub fn workspace_opened(
     solution: Option<PathBuf>,
     projects: Vec<PathBuf>,
 ) {
+    crate::tsls::workspace_opened(app, root);
     let state = app.state::<LspState>();
     let target = Target {
         root: root.to_path_buf(),
@@ -374,30 +376,45 @@ fn ready_client(app: &AppHandle) -> Option<Arc<LspClient>> {
 // --------------------------------------------- document hooks (from docs.rs)
 
 pub fn on_open(app: &AppHandle, path: &Path, lang: &str, version: i32, text: &str) {
+    if crate::tsls::handles(lang) {
+        return crate::tsls::on_open(app, path, version, text);
+    }
     if let (true, Some(c)) = (handles(lang), ready_client(app)) {
         let _ = c.did_open(&path_to_uri(path), lang, version, text);
     }
 }
 
 pub fn on_change(app: &AppHandle, path: &Path, lang: &str, version: i32, edits: &[TextEdit]) {
+    if crate::tsls::handles(lang) {
+        return crate::tsls::on_change(app, path, version, edits);
+    }
     if let (true, Some(c)) = (handles(lang), ready_client(app)) {
         let _ = c.did_change(&path_to_uri(path), version, edits);
     }
 }
 
 pub fn on_change_full(app: &AppHandle, path: &Path, lang: &str, version: i32, text: &str) {
+    if crate::tsls::handles(lang) {
+        return crate::tsls::on_change_full(app, path, version, text);
+    }
     if let (true, Some(c)) = (handles(lang), ready_client(app)) {
         let _ = c.did_change_full(&path_to_uri(path), version, text);
     }
 }
 
 pub fn on_save(app: &AppHandle, path: &Path, lang: &str) {
+    if crate::tsls::handles(lang) {
+        return crate::tsls::on_save(app, path);
+    }
     if let (true, Some(c)) = (handles(lang), ready_client(app)) {
         let _ = c.did_save(&path_to_uri(path), None);
     }
 }
 
 pub fn on_close(app: &AppHandle, path: &Path, lang: &str) {
+    if crate::tsls::handles(lang) {
+        return crate::tsls::on_close(app, path);
+    }
     if let (true, Some(c)) = (handles(lang), ready_client(app)) {
         let _ = c.did_close(&path_to_uri(path));
     }
@@ -406,6 +423,7 @@ pub fn on_close(app: &AppHandle, path: &Path, lang: &str) {
 /// Forward workspace file changes (files Claude/git create, delete or edit
 /// while closed) so the server's project model stays current.
 pub fn on_fs_change(app: &AppHandle, changes: &[(PathBuf, FileChangeKind)]) {
+    crate::tsls::on_fs_change(app, changes);
     let Some(c) = ready_client(app) else { return };
     let relevant: Vec<(String, FileChangeKind)> = changes
         .iter()
@@ -457,8 +475,20 @@ pub async fn lsp_request(
     method: String,
     params: Value,
     timeout_ms: Option<u64>,
+    file: Option<String>,
 ) -> Result<Value, String> {
-    let Some(client) = ready_client(&app) else {
+    // Route by the file the request concerns: JS/TS files go to the TS server
+    // of their root, everything else to Roslyn.
+    let uri = file.or_else(|| params["textDocument"]["uri"].as_str().map(str::to_owned));
+    let ts_path = uri
+        .as_deref()
+        .and_then(forge_core::lsp::uri_to_path)
+        .filter(|p| forge_core::tsls::is_js_ts_path(p));
+    let client = match ts_path {
+        Some(p) => crate::tsls::client_for(&app, &p),
+        None => ready_client(&app),
+    };
+    let Some(client) = client else {
         return Ok(Value::Null);
     };
     let timeout = Duration::from_millis(timeout_ms.unwrap_or(5000));

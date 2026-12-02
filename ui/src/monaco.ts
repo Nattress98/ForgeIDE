@@ -64,6 +64,9 @@ import "monaco-esm/languages/definitions/typescript/register.js";
 import "monaco-esm/languages/definitions/sql/register.js";
 import "monaco-esm/languages/definitions/dockerfile/register.js";
 
+import { registerJsLanguages } from "./jslangs";
+registerJsLanguages(); // typescriptreact / javascriptreact / json / jsonc
+
 self.MonacoEnvironment = {
   getWorker: () => new EditorWorker(),
 };

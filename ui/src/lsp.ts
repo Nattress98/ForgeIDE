@@ -6,6 +6,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { createSignal } from "solid-js";
 import { monaco } from "./monaco";
+import { setEditorDiagnostics, type Diagnostic } from "./buildui";
 import { ensureDoc, flushModel, lspUriOf, onDocumentChanged, openDocument } from "./documents";
 
 type Json = any; // LSP payloads (see the LSP 3.17 spec)
@@ -25,13 +26,24 @@ export const [lspStatus, setLspStatus] = createSignal<LspStatus>({
   version: "",
 });
 
+/** Roslyn languages. */
 const LANGS = ["csharp", "vb"];
+/** Languages served by the TypeScript language server (SLICE-15). */
+export const TS_LANGS = ["typescript", "javascript", "typescriptreact", "javascriptreact"];
+const isTsLang = (id: string) => TS_LANGS.includes(id);
+const isTsUri = (uri?: string) => !!uri && /\.(?:[cm]?[jt]s|[jt]sx)$/i.test(uri);
 const ready = () => lspStatus().state === "ready";
 
-async function request<T = Json>(method: string, params: Json, timeoutMs = 5000): Promise<T | null> {
-  if (!ready()) return null;
+// Status of the TypeScript language server (separate from Roslyn's).
+export const [tsStatus, setTsStatus] = createSignal<LspStatus>({ state: "off", message: "", legend: null, server: "", version: "" });
+const tsReady = () => tsStatus().state === "ready";
+export const tsConsent = (accept: boolean) => invoke("ts_consent", { accept });
+
+async function request<T = Json>(method: string, params: Json, timeoutMs = 5000, fileUri?: string): Promise<T | null> {
+  const uri: string | undefined = fileUri ?? params?.textDocument?.uri;
+  if (!(isTsUri(uri) ? tsReady() : ready())) return null;
   try {
-    return await invoke<T>("lsp_request", { method, params, timeoutMs });
+    return await invoke<T>("lsp_request", { method, params, timeoutMs, file: uri ?? null });
   } catch (e) {
     console.warn(`${method} failed: ${e}`);
     return null;
@@ -123,6 +135,7 @@ const COMPLETION_KIND = [
 
 interface ForgeItem extends monaco.languages.CompletionItem {
   lspItem: Json;
+  fileUri?: string;
 }
 
 function completionItem(it: Json, fallback: monaco.IRange): ForgeItem {
@@ -148,8 +161,8 @@ function completionItem(it: Json, fallback: monaco.IRange): ForgeItem {
 
 // ---------------------------------------------------------------- providers
 
-function register() {
-  for (const lang of LANGS) {
+function register(langs: string[]) {
+  for (const lang of langs) {
     monaco.languages.registerCompletionItemProvider(lang, {
       triggerCharacters: [".", "<", "(", "[", '"', "/", "#", " ", ":", "@"],
       async provideCompletionItems(model, position, context) {
@@ -184,16 +197,20 @@ function register() {
               return m;
             })
           : items;
-        return { suggestions: merged.map((i) => completionItem(i, fallback)), incomplete: !!res.isIncomplete };
+        return {
+          suggestions: merged.map((i) => ({ ...completionItem(i, fallback), fileUri: td.uri })),
+          incomplete: !!res.isIncomplete,
+        };
       },
       async resolveCompletionItem(item) {
         const it = item as ForgeItem;
         // Servers need the item's `data` to resolve it; never send one without.
         if (it.lspItem?.data === undefined) return item;
-        const r = await request("completionItem/resolve", it.lspItem, 3000);
+        const r = await request("completionItem/resolve", it.lspItem, 3000, it.fileUri);
         if (!r) return item;
-        // Roslyn adds `using` directives through additionalTextEdits here.
-        return { ...completionItem(r, it.range as monaco.IRange), range: it.range };
+        // Roslyn adds `using` directives (tsserver: import statements) through
+        // additionalTextEdits here.
+        return { ...completionItem(r, it.range as monaco.IRange), range: it.range, fileUri: it.fileUri };
       },
     });
 
@@ -293,7 +310,7 @@ function register() {
             source: m.source,
           }));
         const res: Json[] | null = await request("textDocument/codeAction", { textDocument: td, range: toLspRange(r), context: { diagnostics } }, 5000);
-        const actions: (monaco.languages.CodeAction & { lsp?: Json })[] = [];
+        const actions: (monaco.languages.CodeAction & { lsp?: Json; fileUri?: string })[] = [];
         for (const a of res ?? []) {
           if (!a.title || (a.command && !a.edit && !a.data)) continue; // client-side commands unsupported
           actions.push({
@@ -303,14 +320,15 @@ function register() {
             diagnostics: [],
             edit: a.edit ? await workspaceEdit(a.edit) : undefined,
             lsp: a,
+            fileUri: td.uri,
           });
         }
         return { actions, dispose() {} };
       },
       async resolveCodeAction(action) {
-        const a = action as monaco.languages.CodeAction & { lsp?: Json };
+        const a = action as monaco.languages.CodeAction & { lsp?: Json; fileUri?: string };
         if (a.edit || !a.lsp) return action;
-        const r = await request("codeAction/resolve", a.lsp, 15000);
+        const r = await request("codeAction/resolve", a.lsp, 15000, a.fileUri);
         if (r?.edit) a.edit = await workspaceEdit(r.edit);
         return a;
       },
@@ -439,9 +457,11 @@ async function pull(model: monaco.editor.ITextModel) {
 }
 
 function setMarkers(model: monaco.editor.ITextModel, items: Json[]) {
+  const owner = isTsLang(model.getLanguageId()) ? "tsserver" : "roslyn";
+  if (owner === "tsserver") reportTsProblems(model, items);
   monaco.editor.setModelMarkers(
     model,
-    "roslyn",
+    owner,
     items.map((d) => ({
       ...range(d.range),
       message: d.message,
@@ -458,6 +478,20 @@ function setMarkers(model: monaco.editor.ITextModel, items: Json[]) {
       tags: d.tags?.map((t: number) => (t === 1 ? monaco.MarkerTag.Unnecessary : monaco.MarkerTag.Deprecated)),
     })),
   );
+}
+
+/** Mirror a TS file's diagnostics into the Problems panel. */
+function reportTsProblems(model: monaco.editor.ITextModel, items: Json[]) {
+  const file = model.uri.fsPath;
+  const diags: Diagnostic[] = items.map((d) => ({
+    file,
+    range: [d.range.start.line + 1, d.range.start.character + 1, d.range.end.line + 1, d.range.end.character + 1],
+    severity: d.severity === 1 ? "Error" : d.severity === 2 ? "Warning" : "Info",
+    code: d.code === undefined ? null : String(typeof d.code === "object" ? d.code?.value : d.code),
+    message: d.message,
+    project: null,
+  }));
+  setEditorDiagnostics(file, diags);
 }
 
 // ----------------------------------------------------------------- startup
@@ -482,7 +516,7 @@ export function initLsp() {
     if (s.state === "ready" && !wasReady) {
       if (!registered) {
         registered = true;
-        register();
+        register(LANGS);
       }
       legend = s.legend;
       for (const m of monaco.editor.getModels()) {
@@ -491,6 +525,11 @@ export function initLsp() {
       }
     }
   };
+  // TypeScript / JavaScript server: providers are registered up front (they
+  // answer null until the server for the file's root is ready).
+  register(TS_LANGS);
+  void listen<LspStatus>("ts-status", (e) => setTsStatus(e.payload));
+  void invoke<LspStatus>("ts_status").then(setTsStatus);
   void listen<LspStatus>("lsp-status", (e) => apply(e.payload));
   void invoke<LspStatus>("lsp_status").then(apply);
   void listen<{ uri: string; diagnostics: Json[] }>("lsp-diagnostics", async (e) => {
@@ -524,7 +563,8 @@ export async function cleanupDocument(editor: monaco.editor.ICodeEditor): Promis
   const model = editor.getModel();
   if (!model) return "";
   const done: string[] = [];
-  if (LANGS.includes(model.getLanguageId()) && ready()) {
+  const lang = model.getLanguageId();
+  if ((LANGS.includes(lang) && ready()) || (isTsLang(lang) && tsReady())) {
     const td = await textDocument(model);
     const full = model.getFullModelRange();
     const res: Json[] | null = td
@@ -534,6 +574,7 @@ export async function cleanupDocument(editor: monaco.editor.ICodeEditor): Promis
           10000,
         )
       : null;
+    // tsserver's organizeImports also removes unused imports.
     let action = (res ?? []).find((a) => (a.kind ?? "").startsWith("source.organizeImports")) ?? (res ?? [])[0];
     if (action && !action.edit && action.data) action = (await request("codeAction/resolve", action, 10000)) ?? action;
     if (action?.edit) {
@@ -544,7 +585,7 @@ export async function cleanupDocument(editor: monaco.editor.ICodeEditor): Promis
       if (mine.length) {
         editor.pushUndoStop();
         editor.executeEdits("forge.cleanup", mine.map((e) => ({ range: e.textEdit.range, text: e.textEdit.text })));
-        done.push("usings tidied");
+        done.push(isTsLang(lang) ? "imports organized" : "usings tidied");
       }
     }
   }
