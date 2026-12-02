@@ -134,8 +134,8 @@ function resetLayout() {
 async function loadWorkspace(path: string) {
   // Tabs from the previous workspace don't belong to the new one.
   if (workspace() && !(await closeAllDocuments())) return workspace();
-  setStatus(`Loading ${path}â€¦`);
-  setLoading(`Opening ${path}â€¦`);
+  setStatus(`Loading ${path}…`);
+  setLoading(`Opening ${path}…`);
   // The Claude session belongs to the old workspace; the core stops it, and
   // the panel is reopened against the new one below, in the same group so the
   // layout's sizes survive. With no previous workspace there is no session, and
@@ -157,7 +157,7 @@ async function loadWorkspace(path: string) {
     refreshRecents();
     await nextFrame();
     await nextFrame(); // explorer rendered
-    setLoading("Loading projects (IntelliSense)â€¦");
+    setLoading("Loading projects (IntelliSense)…");
     await waitForLsp(20000);
     return ws;
   } catch (e) {

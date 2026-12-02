@@ -158,7 +158,7 @@ function gotoFailure(r: TestResult) {
   if (loc) void openDocument(loc.file, { line: loc.line, column: 1 });
 }
 
-const glyph = { passed: "Ã¢Å“â€", failed: "Ã¢Å“â€“", skipped: "Ã¢â€”â€¹" } as const;
+const glyph = { passed: "✔", failed: "✖", skipped: "○" } as const;
 
 export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
   // Re-discover when the workspace changes.
@@ -204,13 +204,13 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
         </button>
         <Show when={testRunning()}>
           <span class="tests-summary">
-            <Icon name="loader" class="spin" /> RunningÃ¢â‚¬Â¦
+            <Icon name="loader" class="spin" /> Running…
           </span>
         </Show>
         <Show when={!testRunning() && total().total > 0}>
           <span class="tests-summary">
-            <span class="t-passed">Ã¢Å“â€ {total().passed}</span> <span class="t-failed">Ã¢Å“â€“ {total().failed}</span>{" "}
-            <span class="t-skipped">Ã¢â€”â€¹ {total().skipped}</span> Ã‚Â· {total().total} tests Ã‚Â· {formatDuration(total().durationMs)}
+            <span class="t-passed">✔ {total().passed}</span> <span class="t-failed">✖ {total().failed}</span>{" "}
+            <span class="t-skipped">○ {total().skipped}</span> · {total().total} tests · {formatDuration(total().durationMs)}
           </span>
         </Show>
         <Show when={status() && !testRunning()}>
@@ -231,7 +231,7 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
                     <Show when={g.tests.length}>
                       <span class="test-meta">
                         <span class="t-passed">{c().passed}</span>/<span class="t-failed">{c().failed}</span>/
-                        <span class="t-skipped">{c().skipped}</span> Ã‚Â· {formatDuration(c().durationMs)}
+                        <span class="t-skipped">{c().skipped}</span> · {formatDuration(c().durationMs)}
                       </span>
                     </Show>
                     <Show when={g.project}>
