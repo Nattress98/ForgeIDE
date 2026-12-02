@@ -18,6 +18,7 @@ import {
   OutputPanel,
   ProblemsPanel,
   buildTestApi,
+  dotnetStartup,
   running,
   setPanelActivator,
   setStartupProject,
@@ -38,6 +39,8 @@ import { addExistingProject, initProjects, openNewProject, openNuget } from "./p
 import { GitPanel, initGit } from "./gitpanel";
 import { FindPanel, findTestApi, initFind, openFind } from "./findpanel";
 import { TestsPanel, initTests, runAllTests } from "./testui";
+import { NpmPanel, initNpm } from "./npm";
+import { scriptPanel } from "./npmterm";
 import { applyTheme, editorOptions, theme } from "./theme";
 import { Icon } from "./icon";
 import { checkForUpdates } from "./updater";
@@ -244,6 +247,7 @@ const PANELS: Record<string, { title: string; component: string; position?: (api
   welcome: { title: "Start", component: "welcome" },
   solution: { title: "Solution", component: "solution", position: () => ({ direction: "left" }) },
   git: { title: "Git", component: "git" },
+  npm: { title: "NPM Scripts", component: "npm" },
   terminal: { title: "Terminal", component: "terminal", position: () => ({ direction: "below" }) },
   output: { title: "Output", component: "output" },
   problems: { title: "Problems", component: "problems" },
@@ -255,10 +259,23 @@ const PANELS: Record<string, { title: string; component: string; position?: (api
   claude: { title: "Claude", component: "claude", position: () => ({ direction: "right" }) },
 };
 
+/** Open an npm script terminal tab beside the Terminal / Output group. */
+function openScriptTab(id: string, title: string, ref: unknown) {
+  const term = api.panels.find((p) => kindOf(p.id) === "terminal");
+  api.addPanel({
+    id,
+    component: "npmterm",
+    title,
+    params: { ref },
+    position: term ? { referencePanel: term.id, direction: "within" } : { direction: "below" },
+  });
+}
+
 /** Siblings that share a group with each panel by default. */
 const GROUP_OF: Record<string, string[]> = {
-  solution: ["git"],
-  git: ["solution"],
+  solution: ["git", "npm"],
+  git: ["solution", "npm"],
+  npm: ["solution", "git"],
   terminal: ["output", "problems", "find"],
   output: ["terminal", "problems", "find"],
   problems: ["terminal", "output", "find"],
@@ -353,6 +370,10 @@ api = createDockview(document.getElementById("dock")!, {
         return solidPanel(() => <ProblemsPanel />);
       case "find":
         return solidPanel(() => <FindPanel />);
+      case "npm":
+        return solidPanel(() => <NpmPanel workspaceRoot={() => workspace()?.root} />);
+      case "npmterm":
+        return scriptPanel();
       case "tests":
         return solidPanel(() => <TestsPanel workspaceKey={() => workspace()?.root} />);
       case "locals":
@@ -390,6 +411,7 @@ initGit(() => workspace()?.root);
 initFind(() => workspace()?.root, () => showPanel(api, "find"));
 initTests(() => workspace()?.root, () => workspace()?.solution ?? undefined, () => showPanel(api, "tests"));
 setPanelActivator((id) => api.getPanel(id)?.api.setActive());
+initNpm({ openTab: (id, title, ref) => openScriptTab(id, title, ref), activate: (id) => api.getPanel(id)?.api.setActive() });
 initDebug({
   showPanels: () => {
     showPanel(api, "callstack");
@@ -404,7 +426,7 @@ const saved = localStorage.getItem(LAYOUT_KEY);
 // (keeping the now-empty groups) rather than closing them after fromJSON, which would
 // remove the groups and re-proportion every sibling's size.
 function withoutDocuments(layout: any) {
-  const isDoc = (id: string) => /^(doc|diff):/.test(id);
+  const isDoc = (id: string) => /^(doc|diff|terminal-npm):/.test(id);
   for (const id of Object.keys(layout.panels ?? {})) if (isDoc(id)) delete layout.panels[id];
   const walk = (node: any) => {
     if (node.type === "leaf") {
@@ -482,7 +504,7 @@ window.addEventListener(
       return;
     }
     chordK = ctrl && !e.shiftKey && !e.altKey && key === "k";
-    const buildTarget = workspace()?.solution ?? startupProject();
+    const buildTarget = workspace()?.solution ?? dotnetStartup();
     const handled = () => (e.preventDefault(), e.stopPropagation());
     if (handleDebugKey(e, startupProject())) {
       handled();

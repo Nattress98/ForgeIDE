@@ -4,7 +4,8 @@ import { Channel, invoke } from "@tauri-apps/api/core";
 import { For, Show, createResource, createSignal } from "solid-js";
 import { monaco } from "./monaco";
 import { docOfModel, modelOfPath, onDocumentChanged, onEditorCreated, openDocument } from "./documents";
-import { activateOutput, appendOutput, clearOutput, configuration, running } from "./buildui";
+import { activateOutput, appendOutput, clearOutput, configuration, parseNodeTarget, running } from "./buildui";
+import { ask } from "@tauri-apps/plugin-dialog";
 import { Icon } from "./icon";
 
 // ------------------------------------------------------------------ types
@@ -214,7 +215,54 @@ function onEvent(ev: DebugEvent) {
   }
 }
 
+/** What the Rust `debug_start_node` command accepts. */
+export type NodeDebugTarget =
+  | { kind: "npm"; dir: string; script: string; manager: string }
+  | { kind: "file"; file: string; cwd: string }
+  | { kind: "attach"; host?: string; port: number }
+  | { kind: "browser"; browser: "edge" | "chrome"; url: string; webRoot: string };
+
+/** Debug a Node / web target with vscode-js-debug, downloading it (with consent) on first use. */
+export async function startNodeDebug(target: NodeDebugTarget, label?: string) {
+  if (debugState() !== "idle" || running()) return;
+  setDebugState("starting");
+  try {
+    const st = await invoke<{ installed: boolean; nodeFound: boolean; version: string; sizeBytes: number; url: string }>("jsdebug_status");
+    if (!st.nodeFound) {
+      appendOutput("Node.js was not found on PATH. Install Node.js to debug JavaScript.");
+      setDebugState("idle");
+      return;
+    }
+    let consent = st.installed;
+    if (!consent) {
+      consent = await ask(
+        `Debugging JavaScript needs Microsoft's vscode-js-debug ${st.version} (MIT licence).\n\n` +
+          `Forge will download it once (about ${(st.sizeBytes / 1e6).toFixed(1)} MB) from:\n${st.url}\n\n` +
+          `The file is verified against a pinned SHA-256 before it is used. Download it now?`,
+        { title: "Download JavaScript debugger", kind: "info", okLabel: "Download", cancelLabel: "Cancel" },
+      );
+      if (!consent) {
+        setDebugState("idle");
+        return;
+      }
+    }
+    clearOutput();
+    activateOutput();
+    setExitCode(null);
+    panelsShown = false;
+    appendOutput(`== Debug ${label ?? target.kind} ==`);
+    const ch = new Channel<DebugEvent>();
+    ch.onmessage = onEvent;
+    await invoke("debug_start_node", { target, consent, onEvent: ch });
+  } catch (e) {
+    appendOutput(`Could not start debugging: ${e}`);
+    setDebugState("idle");
+  }
+}
+
 export async function startDebug(project: string) {
+  const node = parseNodeTarget(project);
+  if (node) return startNodeDebug({ kind: "npm", dir: node.dir, script: node.script, manager: node.manager }, `${node.manager} run ${node.script}`);
   if (debugState() !== "idle" || running()) return;
   clearOutput();
   activateOutput();

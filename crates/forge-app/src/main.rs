@@ -7,6 +7,7 @@ mod docs;
 mod find;
 mod git;
 mod lsp;
+mod node;
 mod perf;
 mod projects;
 mod recent;
@@ -83,6 +84,11 @@ fn main() {
             terminal::term_resize,
             terminal::term_detach,
             terminal::term_close,
+            terminal::term_status,
+            node::node_packages,
+            node::term_open_script,
+            debug::debug_start_node,
+            debug::jsdebug_status,
             lsp::lsp_status,
             lsp::lsp_consent,
             lsp::lsp_request,

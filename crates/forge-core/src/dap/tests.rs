@@ -399,3 +399,149 @@ fn typed_helpers_parse() {
     );
     h.join().unwrap();
 }
+
+// ---- startDebugging / session hub ----
+
+/// A scripted adapter: answers the standard start sequence and, once the
+/// start request has been answered, runs `after`; then keeps serving until
+/// the client goes away. Returns the commands it saw.
+fn scripted(
+    mut a: Adapter,
+    after: impl FnOnce(&mut Adapter),
+    seen: Arc<Mutex<Vec<String>>>,
+) {
+    let mut start_req: Option<Value> = None;
+    let mut after = Some(after);
+    while let Some(req) = a.recv() {
+        let cmd = req["command"].as_str().unwrap_or_default().to_owned();
+        lock(&seen).push(cmd.clone());
+        match cmd.as_str() {
+            "initialize" => {
+                // The client must advertise startDebugging support.
+                assert_eq!(req["arguments"]["supportsStartDebuggingRequest"], true);
+                a.ok(&req, json!({"supportsConfigurationDoneRequest": true}));
+            }
+            "launch" | "attach" => {
+                start_req = Some(req);
+                a.event("initialized", Value::Null);
+            }
+            "setBreakpoints" => a.ok(
+                &req,
+                json!({"breakpoints": [{"id": 1, "verified": true, "line": 3}]}),
+            ),
+            "configurationDone" => {
+                a.ok(&req, json!({}));
+                if let Some(s) = start_req.take() {
+                    a.ok(&s, json!({}));
+                }
+                if let Some(f) = after.take() {
+                    f(&mut a);
+                }
+            }
+            "disconnect" => a.ok(&req, json!({})),
+            _ => a.ok(&req, json!({})),
+        }
+    }
+}
+
+#[test]
+fn start_debugging_reverse_request_becomes_an_event() {
+    let (_c, rx, h) = fake(|mut a| {
+        a.send(json!({"type":"request","command":"startDebugging","arguments":{
+            "request":"attach","configuration":{"__pendingTargetId":"t1","type":"pwa-node"}}}));
+        // The client must have acknowledged it with a success response.
+        let resp = a.recv().unwrap();
+        assert_eq!(resp["type"], "response");
+        assert_eq!(resp["command"], "startDebugging");
+        assert_eq!(resp["success"], true);
+    });
+    h.join().unwrap();
+    let ev = rx.iter().next().unwrap();
+    assert_eq!(
+        ev,
+        DapEvent::StartDebugging {
+            request: "attach".into(),
+            configuration: json!({"__pendingTargetId":"t1","type":"pwa-node"}),
+        }
+    );
+}
+
+#[test]
+fn hub_opens_child_session_and_routes_to_the_stopped_one() {
+    use super::hub::{Hub, HubOptions, ROOT};
+    let root_seen = Arc::new(Mutex::new(Vec::new()));
+    let child_seen = Arc::new(Mutex::new(Vec::new()));
+    let attach_cfg = Arc::new(Mutex::new(None::<Value>));
+    let calls = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (rs, cs, calls2) = (root_seen.clone(), child_seen.clone(), calls.clone());
+    let connect: Arc<super::hub::Connect> = Arc::new(move || {
+        let n = calls2.fetch_add(1, Ordering::SeqCst);
+        let seen = if n == 0 { rs.clone() } else { cs.clone() };
+        let (c, rx, _h) = fake(move |a| {
+            if n == 0 {
+                scripted(
+                    a,
+                    |a| {
+                        a.send(json!({"type":"request","command":"startDebugging","arguments":{
+                            "request":"attach",
+                            "configuration":{"__pendingTargetId":"t1","type":"pwa-node","request":"attach"}}}));
+                    },
+                    seen,
+                )
+            } else {
+                scripted(
+                    a,
+                    |a| {
+                        a.event(
+                            "stopped",
+                            json!({"reason":"breakpoint","threadId":1,"allThreadsStopped":true}),
+                        )
+                    },
+                    seen,
+                )
+            }
+        });
+        Ok((c, rx))
+    });
+    let _ = attach_cfg;
+    let opts = HubOptions {
+        connect,
+        breakpoints: Arc::new(|| {
+            vec![(PathBuf::from("/p/a.js"), vec![SourceBreakpoint::at(3)])]
+        }),
+        client_id: "forge".into(),
+        adapter_id: "pwa-node".into(),
+        exception_filters: vec![],
+        keepalive: vec![],
+    };
+    let (hub, rx) = Hub::start(opts, SessionStart::Launch(json!({"type":"pwa-node"}))).unwrap();
+    // Wait for the child's stopped event.
+    let mut stopped_in = None;
+    while let Ok(ev) = rx.recv_timeout(T) {
+        if let DapEvent::Stopped(s) = ev.event {
+            assert_eq!(s.thread_id, Some(1));
+            stopped_in = Some(ev.session);
+            break;
+        }
+    }
+    assert_eq!(stopped_in, Some(1), "stopped must come from the child session");
+    assert_eq!(hub.session_count(), 2);
+    assert_eq!(calls.load(Ordering::SeqCst), 2);
+    // The child ran the whole start sequence, including breakpoints before
+    // configurationDone, using attach.
+    let child = lock(&child_seen).clone();
+    let pos = |c: &str| child.iter().position(|x| x == c).unwrap_or(usize::MAX);
+    assert_eq!(child[0], "initialize");
+    assert_eq!(child[1], "attach");
+    assert!(pos("setBreakpoints") < pos("configurationDone"), "{child:?}");
+    // Thread-level requests now target the child, breakpoints reach both.
+    let before = lock(&root_seen).len();
+    let bps = hub
+        .set_breakpoints("/p/b.js", &[SourceBreakpoint::at(9)])
+        .unwrap();
+    assert_eq!(bps.len(), 1);
+    assert!(lock(&root_seen).len() > before, "root got setBreakpoints too");
+    assert!(lock(&child_seen).iter().filter(|c| *c == "setBreakpoints").count() >= 2);
+    assert!(!Arc::ptr_eq(&hub.current(), &hub.sessions()[ROOT]));
+    hub.kill();
+}
