@@ -7,7 +7,7 @@
 //   conflict banner and are never modified without the user choosing.
 import { listen } from "@tauri-apps/api/event";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { placementFor } from "./placement";
+import { editorPosition } from "./placement";
 import type { DockviewApi, IContentRenderer, ITabRenderer, DockviewPanelApi } from "dockview-core";
 import { monaco } from "./monaco";
 import { ipc, type EditDto, type ExternalChange } from "./ipc";
@@ -135,7 +135,7 @@ async function compare(doc: OpenDoc) {
   dock.getPanel(id)?.api.close();
   dock.addPanel({
     id,
-    position: placementFor("editor", ["solution", "git"]),
+    position: editorPosition(),
     component: "diff",
     title: `${doc.name} (disk ↔ yours)`,
     params: { docId: doc.id, disk },
@@ -557,22 +557,13 @@ export async function openDocument(path: string, at?: Reveal): Promise<void> {
   const doc = await ensureDoc(path);
   // Open in the editor area: next to other documents or the start page, or to
   // the right of the Solution Explorer if the editor area is empty.
-  const remembered = placementFor("editor", ["solution", "git"]);
-  const anchor = dock.panels.find((p) => p.id.startsWith("doc:") || p.id === "welcome");
-  const side = dock.getPanel("solution");
   dock.addPanel({
     id: panelId(doc.id),
     component: "document",
     tabComponent: "document",
     title: doc.name,
     params: { docId: doc.id },
-    position: remembered
-      ? remembered
-      : anchor
-      ? { referencePanel: anchor.id, direction: "within" }
-      : side
-        ? { referencePanel: side.id, direction: "right" }
-        : undefined,
+    position: editorPosition(),
   });
   reveal(doc, at);
 }

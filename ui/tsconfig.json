@@ -14,5 +14,6 @@
     "types": ["vite/client"],
     "paths": { "monaco-esm/*": ["./node_modules/monaco-editor/esm/vs/*"] }
   },
-  "include": ["src"]
+  "include": ["src"],
+  "exclude": ["src/**/*.test.ts"]
 }

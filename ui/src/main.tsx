@@ -102,9 +102,20 @@ async function restoreLastSession() {
   } catch {
     // A moved/deleted workspace just means starting fresh.
   } finally {
+    pruneEmptyGroups();
     sessionReady = true;
     saveSession();
   }
+}
+
+// Empty groups have no tab to close, so they'd be stuck. Drop them all, except the
+// largest one while no editor exists (it's the editor area, kept so sizes don't shift).
+function pruneEmptyGroups() {
+  const empty = api.groups.filter((g) => g.panels.length === 0);
+  if (!api.panels.some((p) => kindOf(p.id) === "editor")) {
+    empty.sort((a, b) => b.width * b.height - a.width * a.height).shift();
+  }
+  for (const g of empty) api.removeGroup(g);
 }
 
 function resetLayout() {
@@ -156,6 +167,7 @@ async function loadWorkspace(path: string) {
         api.addPanel({ id: "claude", component: "claude", title: "Claude", position: { referenceGroup: claudeGroup } });
       else showPanel(api, "claude");
     }
+    pruneEmptyGroups();
   }
 }
 
@@ -259,7 +271,7 @@ function showPanel(api: DockviewApi, id: string) {
     const def = PANELS[id];
     const sibling = (GROUP_OF[id] ?? []).map((s) => api.getPanel(s)).find(Boolean);
     const kind = kindOf(id);
-    const remembered = placementFor(kind, kind === "editor" ? ["solution", "git"] : []);
+    const remembered = placementFor(kind);
     api.addPanel({
       id,
       component: def.component,
