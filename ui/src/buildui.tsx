@@ -103,7 +103,7 @@ function showMarkers(diags: Diagnostic[]) {
 }
 
 export async function startBuild(target: string, verb: "build" | "rebuild" | "clean" = "build") {
-  if (running()) return;
+  if (running() || parseNodeTarget(target)) return;
   setLines([]);
   setProblems([]);
   onActivate?.("output");
@@ -121,7 +121,42 @@ export async function startBuild(target: string, verb: "build" | "rebuild" | "cl
   }
 }
 
+// ---- Node startup targets: an npm script chosen as the Run/Debug target is
+// stored in the same `startupProject` signal as a tagged string, so .NET
+// startup projects are untouched. `startRun` / `startDebug` dispatch on it.
+export interface NodeTarget {
+  dir: string;
+  manager: string;
+  script: string;
+  pkg: string;
+  title?: string;
+}
+const NODE_PREFIX = "node-script:";
+export const encodeNodeTarget = (t: NodeTarget) => NODE_PREFIX + JSON.stringify(t);
+export function parseNodeTarget(p: string | null | undefined): NodeTarget | null {
+  if (!p || !p.startsWith(NODE_PREFIX)) return null;
+  try {
+    return JSON.parse(p.slice(NODE_PREFIX.length)) as NodeTarget;
+  } catch {
+    return null;
+  }
+}
+/** The startup project as a .NET path, or null (none, or a Node script). */
+export const dotnetStartup = () => (parseNodeTarget(startupProject()) ? null : startupProject());
+/** Display name of the startup target. */
+export function startupName(): string {
+  const n = parseNodeTarget(startupProject());
+  if (n) return `${n.manager} run ${n.script}`;
+  return (startupProject() ?? "").split(/[\\/]/).pop()?.replace(/\.[^.]+$/, "") ?? "";
+}
+let nodeRunner: ((t: NodeTarget) => void) | undefined;
+export function setNodeRunner(f: (t: NodeTarget) => void) {
+  nodeRunner = f;
+}
+
 export async function startRun(project: string) {
+  const node = parseNodeTarget(project);
+  if (node) return nodeRunner?.(node);
   if (running()) return;
   setLines([]);
   onActivate?.("output");

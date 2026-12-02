@@ -1750,3 +1750,26 @@ html[data-theme="light"] body {
 .root-kind { margin-left: auto; padding-left: 6px; font-size: 10px; color: var(--muted, #888); }
 .tree-row.flash { background: color-mix(in srgb, var(--accent) 30%, transparent); }
 .solution-picker { max-width: 160px; }
+
+/* NPM Scripts panel and script terminal tabs */
+.npm-panel { height: 100%; overflow: auto; font-size: 12px; }
+.npm-bar { display: flex; align-items: center; gap: 6px; padding: 4px 8px; border-bottom: 1px solid var(--border, #3333); position: sticky; top: 0; background: var(--bg, inherit); z-index: 1; }
+.npm-title { flex: 1; font-weight: 600; }
+.npm-pkg-head { display: flex; align-items: center; gap: 6px; padding: 4px 6px; cursor: pointer; font-weight: 600; }
+.npm-pm { font-weight: 400; font-size: 10px; opacity: 0.7; border: 1px solid currentColor; border-radius: 8px; padding: 0 6px; }
+.npm-script { display: flex; align-items: center; gap: 6px; padding: 2px 8px 2px 24px; }
+.npm-script:hover { background: var(--hover, #8881); }
+.npm-script.startup .npm-name { font-weight: 600; }
+.npm-dot { width: 7px; height: 7px; border-radius: 50%; background: transparent; flex: none; }
+.npm-dot.running { background: #3fb950; }
+.npm-dot.starting { background: #d29922; }
+.npm-dot.exited, .npm-dot.stopped { background: #8888; }
+.npm-name { flex: none; }
+.npm-cmd { flex: 1; min-width: 0; opacity: 0.55; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.npm-actions { display: inline-flex; align-items: center; gap: 2px; }
+.npm-startup { font-size: 10px; padding: 1px 6px; background: transparent; border: 1px solid #8886; border-radius: 8px; color: inherit; cursor: pointer; opacity: 0.7; }
+.npm-startup.on { opacity: 1; border-color: currentColor; font-weight: 600; }
+.npm-debug-row { display: flex; align-items: center; gap: 4px; padding: 4px 8px 8px 24px; flex-wrap: wrap; }
+.npm-url { flex: 1; min-width: 120px; }
+.npm-port { width: 52px; }
+.script-header .claude-title { font-family: ui-monospace, Consolas, monospace; }

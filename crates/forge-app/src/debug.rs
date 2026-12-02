@@ -15,12 +15,15 @@ use forge_core::build::{
     BuildEvent, BuildRequest, BuildVerb, Canceller, select_msbuild_with_reason,
     start_build_with_reason,
 };
-use forge_core::dap::{DapClient, DapEvent, SessionConfig, SessionStart, SourceBreakpoint};
+use forge_core::dap::hub::{Hub, HubEvent, HubOptions};
+use forge_core::dap::{DapClient, DapEvent, SessionStart, SourceBreakpoint};
 use forge_core::fssync::normalize_path;
+use forge_core::jsdebug;
 use forge_core::launch_settings::read_profiles;
 use forge_core::netcoredbg;
+use forge_core::nodepkg::PackageManager;
 use forge_core::project::read_project_static;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::ipc::Channel;
 use tauri::{AppHandle, Manager, State};
 
@@ -28,7 +31,8 @@ use crate::{lsp, workspace};
 
 struct Session {
     id: u64,
-    client: DapClient,
+    /// The root debug session plus any child sessions (js-debug).
+    hub: Hub,
     /// Thread of the last `stopped` event (the one stepping commands target).
     thread: AtomicI64,
 }
@@ -54,8 +58,7 @@ impl DebugState {
         }
         let live = self.session.lock().expect("debug session").clone();
         if let Some(s) = live {
-            let _ = s.client.disconnect(true);
-            s.client.kill();
+            s.hub.stop();
         }
     }
 
@@ -244,38 +247,230 @@ fn start_session(
         .map_err(|e| e.to_string())?;
 
     // 4. session
-    let (client, rx) = DapClient::start(&exe, &netcoredbg::adapter_args(), Some(&launch.cwd), &[])
-        .map_err(|e| format!("could not start netcoredbg: {e}"))?;
+    let cwd = launch.cwd.clone();
+    let connect_exe = exe.clone();
+    let opts = HubOptions {
+        connect: Arc::new(move || {
+            DapClient::start(&connect_exe, &netcoredbg::adapter_args(), Some(&cwd), &[])
+        }),
+        breakpoints: breakpoint_source(app),
+        client_id: "forge".into(),
+        adapter_id: "netcoredbg".into(),
+        exception_filters: vec![],
+        keepalive: vec![],
+    };
+    run_hub(app, opts, SessionStart::Launch(launch.to_launch_arguments()), ch)
+}
+
+/// Current breakpoints, read each time a (child) session starts.
+fn breakpoint_source(app: &AppHandle) -> Arc<forge_core::dap::hub::BreakpointSource> {
+    let app = app.clone();
+    Arc::new(move || {
+        app.state::<DebugState>()
+            .breakpoints
+            .lock()
+            .expect("debug breakpoints")
+            .iter()
+            .filter(|(_, l)| !l.is_empty())
+            .map(|(p, l)| (PathBuf::from(p), source_breakpoints(l)))
+            .collect()
+    })
+}
+
+/// Start the hub, register the session and begin forwarding events.
+fn run_hub(
+    app: &AppHandle,
+    opts: HubOptions,
+    start: SessionStart,
+    ch: &Channel<DebugEvent>,
+) -> Result<(), String> {
+    let state = app.state::<DebugState>();
+    let (hub, rx) = Hub::start(opts, start).map_err(|e| {
+        let tail = e.stderr.iter().rev().take(5).rev().cloned().collect::<Vec<_>>();
+        format!("debugger start failed: {} {}", e.error, tail.join(" | "))
+    })?;
+    if state.stop_requested.load(Ordering::SeqCst) {
+        hub.kill();
+        return Err("Debugging cancelled".into());
+    }
     let session = Arc::new(Session {
         id: state.next_id.fetch_add(1, Ordering::SeqCst) + 1,
-        client,
+        hub,
         thread: AtomicI64::new(0),
     });
     *state.session.lock().expect("debug session") = Some(session.clone());
-    spawn_event_pump(app.clone(), session.clone(), rx, ch.clone());
-
-    let breakpoints: Vec<(PathBuf, Vec<SourceBreakpoint>)> = state
-        .breakpoints
-        .lock()
-        .expect("debug breakpoints")
-        .iter()
-        .filter(|(_, l)| !l.is_empty())
-        .map(|(p, l)| (PathBuf::from(p), source_breakpoints(l)))
-        .collect();
-    let result = session.client.start_session(&SessionConfig {
-        client_id: "forge".into(),
-        adapter_id: "netcoredbg".into(),
-        start: SessionStart::Launch(launch.to_launch_arguments()),
-        breakpoints,
-        exception_filters: vec![],
-    });
-    if let Err(e) = result {
-        let log = session.client.stderr_log();
-        end_session(app, &session);
-        let tail = log.iter().rev().take(5).rev().cloned().collect::<Vec<_>>();
-        return Err(format!("debugger start failed: {e} {}", tail.join(" | ")));
-    }
+    spawn_event_pump(app.clone(), session, rx, ch.clone());
     let _ = ch.send(DebugEvent::Started);
+    Ok(())
+}
+
+/// What to debug in a Node / web project (from the NPM Scripts panel).
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum NodeTarget {
+    /// `<pm> run <script>` in `dir`.
+    Npm {
+        dir: String,
+        script: String,
+        manager: String,
+    },
+    /// A script file.
+    File { file: String, cwd: String },
+    /// Attach to `--inspect` on `port`.
+    Attach { host: Option<String>, port: u16 },
+    /// Launch Edge or Chrome at `url`.
+    Browser {
+        browser: String,
+        url: String,
+        web_root: String,
+    },
+}
+
+impl NodeTarget {
+    fn into_target(self) -> Result<jsdebug::Target, String> {
+        Ok(match self {
+            NodeTarget::Npm {
+                dir,
+                script,
+                manager,
+            } => {
+                if !forge_core::nodepkg::is_safe_script_name(&script) {
+                    return Err(format!("unsupported script name: {script}"));
+                }
+                let manager = match manager.as_str() {
+                    "pnpm" => PackageManager::Pnpm,
+                    "yarn" => PackageManager::Yarn,
+                    "bun" => PackageManager::Bun,
+                    _ => PackageManager::Npm,
+                };
+                jsdebug::Target::NpmScript {
+                    dir: PathBuf::from(dir),
+                    manager,
+                    script,
+                }
+            }
+            NodeTarget::File { file, cwd } => jsdebug::Target::File {
+                file: PathBuf::from(file),
+                cwd: PathBuf::from(cwd),
+            },
+            NodeTarget::Attach { host, port } => jsdebug::Target::Attach {
+                host: host.unwrap_or_else(|| "127.0.0.1".into()),
+                port,
+            },
+            NodeTarget::Browser {
+                browser,
+                url,
+                web_root,
+            } => jsdebug::Target::Browser {
+                browser: if browser == "chrome" {
+                    jsdebug::Browser::Chrome
+                } else {
+                    jsdebug::Browser::Edge
+                },
+                url,
+                web_root: PathBuf::from(web_root),
+            },
+        })
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JsDebugStatus {
+    installed: bool,
+    node_found: bool,
+    version: &'static str,
+    size_bytes: u64,
+    url: &'static str,
+}
+
+/// Whether the JavaScript debug adapter is installed, and what installing it
+/// would download (shown in the consent dialog).
+#[tauri::command]
+pub fn jsdebug_status(app: AppHandle) -> Result<JsDebugStatus, String> {
+    let dir = lsp::data_dir(&app)?.join("js-debug");
+    Ok(JsDebugStatus {
+        installed: jsdebug::installed(&dir).is_some(),
+        node_found: jsdebug::find_node().is_some(),
+        version: jsdebug::VERSION,
+        size_bytes: jsdebug::SIZE_BYTES,
+        url: jsdebug::URL,
+    })
+}
+
+fn start_node_session(
+    app: &AppHandle,
+    target: NodeTarget,
+    consent: bool,
+    ch: &Channel<DebugEvent>,
+) -> Result<(), String> {
+    let say = |state: &str, message: &str| {
+        let _ = ch.send(DebugEvent::Status {
+            state: state.into(),
+            message: message.into(),
+        });
+    };
+    let target = target.into_target()?;
+    let node = jsdebug::find_node()
+        .ok_or("Node.js was not found on PATH. Install Node.js to debug JavaScript.")?;
+    let tool_dir = lsp::data_dir(app)?.join("js-debug");
+    let entry = match jsdebug::installed(&tool_dir) {
+        Some(e) => e,
+        None if consent => {
+            say(
+                "installing",
+                &format!("Downloading vscode-js-debug {} (first use)", jsdebug::VERSION),
+            );
+            jsdebug::install(&tool_dir)?
+        }
+        None => return Err("The JavaScript debugger has not been downloaded (no consent)".into()),
+    };
+    say("starting", "Starting the JavaScript debugger");
+    let server = jsdebug::DebugServer::start(&node, &entry)?;
+    let addr = server.addr;
+    let adapter_id = target.adapter_id();
+    let start_args = target.to_arguments();
+    let start = if target.is_attach() {
+        SessionStart::Attach(start_args)
+    } else {
+        SessionStart::Launch(start_args)
+    };
+    let opts = HubOptions {
+        connect: Arc::new(move || DapClient::connect_tcp(addr)),
+        breakpoints: breakpoint_source(app),
+        client_id: "forge".into(),
+        adapter_id: adapter_id.into(),
+        exception_filters: vec![],
+        keepalive: vec![Box::new(server)],
+    };
+    run_hub(app, opts, start, ch)
+}
+
+#[tauri::command]
+pub fn debug_start_node(
+    app: AppHandle,
+    state: State<'_, DebugState>,
+    target: NodeTarget,
+    consent: bool,
+    on_event: Channel<DebugEvent>,
+) -> Result<(), String> {
+    if state.starting.swap(true, Ordering::SeqCst)
+        || state.session.lock().expect("debug session").is_some()
+    {
+        state.starting.store(false, Ordering::SeqCst);
+        return Err("A debug session is already running".into());
+    }
+    state.stop_requested.store(false, Ordering::SeqCst);
+    std::thread::spawn(move || {
+        let r = start_node_session(&app, target, consent, &on_event);
+        app.state::<DebugState>()
+            .starting
+            .store(false, Ordering::SeqCst);
+        if let Err(message) = r {
+            let _ = on_event.send(DebugEvent::Error { message });
+            let _ = on_event.send(DebugEvent::Terminated);
+        }
+    });
     Ok(())
 }
 
@@ -283,17 +478,17 @@ fn start_session(
 fn spawn_event_pump(
     app: AppHandle,
     session: Arc<Session>,
-    rx: std::sync::mpsc::Receiver<DapEvent>,
+    rx: std::sync::mpsc::Receiver<HubEvent>,
     ch: Channel<DebugEvent>,
 ) {
     std::thread::spawn(move || {
         let mut terminated = false;
-        for ev in rx {
+        for HubEvent { event: ev, .. } in rx {
             match ev {
                 DapEvent::Stopped(s) => {
                     let thread = s
                         .thread_id
-                        .or_else(|| session.client.threads().ok()?.first().map(|t| t.id));
+                        .or_else(|| session.hub.current().threads().ok()?.first().map(|t| t.id));
                     if let Some(t) = thread {
                         session.thread.store(t, Ordering::SeqCst);
                     }
@@ -324,7 +519,7 @@ fn spawn_event_pump(
                         terminated = true;
                         let _ = ch.send(DebugEvent::Terminated);
                     }
-                    let _ = session.client.disconnect(true);
+                    session.hub.stop();
                 }
                 DapEvent::Closed => break,
                 _ => {}
@@ -345,7 +540,7 @@ fn end_session(app: &AppHandle, session: &Arc<Session>) {
         *cur = None;
     }
     drop(cur);
-    session.client.kill();
+    session.hub.kill();
 }
 
 #[tauri::command]
@@ -395,7 +590,7 @@ pub async fn debug_set_breakpoints(
     match live {
         Some(s) => {
             let bps = s
-                .client
+                .hub
                 .set_breakpoints(&k, &source_breakpoints(&lines))
                 .map_err(|e| e.to_string())?;
             Ok(bps
@@ -422,7 +617,7 @@ fn thread_of(s: &Session) -> Result<i64, String> {
     if t != 0 {
         return Ok(t);
     }
-    s.client
+    s.hub.current()
         .threads()
         .map_err(|e| e.to_string())?
         .first()
@@ -433,7 +628,7 @@ fn thread_of(s: &Session) -> Result<i64, String> {
 #[tauri::command]
 pub async fn debug_continue(state: State<'_, DebugState>) -> Result<(), String> {
     let s = state.session()?;
-    s.client
+    s.hub.current()
         .continue_(thread_of(&s)?)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -442,7 +637,7 @@ pub async fn debug_continue(state: State<'_, DebugState>) -> Result<(), String> 
 #[tauri::command]
 pub async fn debug_next(state: State<'_, DebugState>) -> Result<(), String> {
     let s = state.session()?;
-    s.client
+    s.hub.current()
         .next(thread_of(&s)?)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -451,7 +646,7 @@ pub async fn debug_next(state: State<'_, DebugState>) -> Result<(), String> {
 #[tauri::command]
 pub async fn debug_step_in(state: State<'_, DebugState>) -> Result<(), String> {
     let s = state.session()?;
-    s.client
+    s.hub.current()
         .step_in(thread_of(&s)?)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -460,7 +655,7 @@ pub async fn debug_step_in(state: State<'_, DebugState>) -> Result<(), String> {
 #[tauri::command]
 pub async fn debug_step_out(state: State<'_, DebugState>) -> Result<(), String> {
     let s = state.session()?;
-    s.client
+    s.hub.current()
         .step_out(thread_of(&s)?)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -469,7 +664,7 @@ pub async fn debug_step_out(state: State<'_, DebugState>) -> Result<(), String> 
 #[tauri::command]
 pub async fn debug_pause(state: State<'_, DebugState>) -> Result<(), String> {
     let s = state.session()?;
-    s.client
+    s.hub.current()
         .pause(thread_of(&s)?)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -485,9 +680,9 @@ pub async fn debug_stop(state: State<'_, DebugState>) -> Result<(), String> {
     }
     let live = state.session.lock().expect("debug session").clone();
     if let Some(s) = live {
-        let _ = s.client.disconnect(true);
+        
         // The pump sends `terminated` once the connection closes.
-        s.client.kill();
+        s.hub.stop();
     }
     Ok(())
 }
@@ -502,7 +697,7 @@ pub async fn debug_stack(
         Some(t) => t,
         None => thread_of(&s)?,
     };
-    let st = s.client.stack_trace(t, 0, 50).map_err(|e| e.to_string())?;
+    let st = s.hub.current().stack_trace(t, 0, 50).map_err(|e| e.to_string())?;
     Ok(st
         .frames
         .into_iter()
@@ -522,7 +717,7 @@ pub async fn debug_scopes(
     frame: i64,
 ) -> Result<Vec<ScopeDto>, String> {
     let s = state.session()?;
-    Ok(s.client
+    Ok(s.hub.current()
         .scopes(frame)
         .map_err(|e| e.to_string())?
         .into_iter()
@@ -540,7 +735,7 @@ pub async fn debug_variables(
     reference: i64,
 ) -> Result<Vec<VariableDto>, String> {
     let s = state.session()?;
-    Ok(s.client
+    Ok(s.hub.current()
         .variables(reference)
         .map_err(|e| e.to_string())?
         .into_iter()
@@ -561,7 +756,8 @@ pub async fn debug_evaluate(
 ) -> Result<EvalDto, String> {
     let s = state.session()?;
     let r = s
-        .client
+        .hub
+        .current()
         .evaluate(&expr, frame, "watch")
         .map_err(|e| e.to_string())?;
     Ok(EvalDto {

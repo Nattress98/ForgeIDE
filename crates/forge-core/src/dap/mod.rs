@@ -9,6 +9,7 @@
 //! The protocol layer knows nothing about netcoredbg; see
 //! [`crate::netcoredbg`] for the engine acquisition and launch recipe.
 
+pub mod hub;
 mod types;
 
 pub use types::{
@@ -116,6 +117,15 @@ pub enum DapEvent {
         /// Arguments (`Null` if absent).
         arguments: Value,
     },
+    /// `startDebugging` reverse request (already acknowledged): the adapter
+    /// wants the client to open a child debug session (js-debug does this for
+    /// every Node worker, child process and browser target). See [`hub`].
+    StartDebugging {
+        /// `launch` or `attach`.
+        request: String,
+        /// The configuration for the child session's launch/attach request.
+        configuration: Value,
+    },
     /// The adapter connection closed (always the last event).
     Closed,
 }
@@ -188,6 +198,8 @@ struct Inner {
     handler: Mutex<Option<Arc<dyn ReverseRequestHandler>>>,
     stderr: Mutex<VecDeque<String>>,
     child: Mutex<Option<Child>>,
+    /// TCP transport: shut down by [`DapClient::kill`] to unblock the reader.
+    socket: Mutex<Option<std::net::TcpStream>>,
     pid: Option<u32>,
     timeout: Mutex<Duration>,
 }
@@ -263,6 +275,14 @@ impl Inner {
             Some("request") => {
                 let command = msg["command"].as_str().unwrap_or_default().to_owned();
                 let arguments = msg.get("arguments").cloned().unwrap_or(Value::Null);
+                if command == "startDebugging" && lock(&self.handler).is_none() {
+                    self.respond(&msg, Ok(Value::Null));
+                    let _ = events.send(DapEvent::StartDebugging {
+                        request: arguments["request"].as_str().unwrap_or("attach").to_owned(),
+                        configuration: arguments["configuration"].clone(),
+                    });
+                    return;
+                }
                 let r = self.handle_reverse(&command, &arguments);
                 self.respond(&msg, r);
                 let _ = events.send(DapEvent::ReverseRequest { command, arguments });
@@ -404,6 +424,7 @@ impl DapClient {
             handler: Mutex::new(None),
             stderr: Mutex::new(VecDeque::new()),
             child: Mutex::new(child),
+            socket: Mutex::new(None),
             pid,
             timeout: Mutex::new(DEFAULT_TIMEOUT),
         });
@@ -430,6 +451,18 @@ impl DapClient {
             let _ = etx.send(DapEvent::Closed);
         });
         (DapClient { inner }, erx)
+    }
+
+    /// Connect to a DAP server listening on TCP (js-debug's standalone
+    /// server). Each connection is an independent debug session.
+    pub fn connect_tcp(addr: std::net::SocketAddr) -> std::io::Result<(DapClient, Receiver<DapEvent>)> {
+        let stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
+        let _ = stream.set_nodelay(true);
+        let reader = stream.try_clone()?;
+        let keep = stream.try_clone()?;
+        let (client, rx) = Self::from_io(reader, stream, None);
+        *lock(&client.inner.socket) = Some(keep);
+        Ok((client, rx))
     }
 
     /// Start a request without blocking.
@@ -524,6 +557,9 @@ impl DapClient {
 
     /// Kill the adapter process tree. Safe to call repeatedly.
     pub fn kill(&self) {
+        if let Some(s) = lock(&self.inner.socket).take() {
+            let _ = s.shutdown(std::net::Shutdown::Both);
+        }
         let mut guard = lock(&self.inner.child);
         if let Some(c) = guard.as_mut() {
             if let Some(pid) = self.inner.pid {
@@ -550,6 +586,7 @@ impl DapClient {
                 "pathFormat": "path",
                 "supportsVariableType": true,
                 "supportsRunInTerminalRequest": false,
+                "supportsStartDebuggingRequest": true,
             }),
         )?;
         Ok(Capabilities { raw: body })

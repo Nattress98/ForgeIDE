@@ -4,7 +4,7 @@ import { dotnetRoots } from "./rootsutil";
 import { For, Show, createSignal, type Accessor } from "solid-js";
 import type { Workspace } from "./ipc";
 import { activeInfo } from "./documents";
-import { configuration, running, setConfiguration, startBuild, startRun, startupProject, stop } from "./buildui";
+import { configuration, dotnetStartup, running, setConfiguration, startBuild, startRun, startupName, startupProject, stop } from "./buildui";
 import {
   debugActive,
   debugContinue,
@@ -74,7 +74,7 @@ function IconButton(props: { icon: IconName; title: string; onClick: () => void;
 export function TopBar(props: { workspace: Accessor<Workspace | undefined>; status: Accessor<string>; actions: ShellActions; recents: Accessor<RecentEntry[]> }) {
   const [menu, setMenu] = createSignal(false);
   const name = () => stem(props.workspace()?.solution ?? props.workspace()?.root) || "No solution";
-  const buildTarget = () => activeSolution() ?? startupProject();
+  const buildTarget = () => activeSolution() ?? dotnetStartup();
   const solutions = () => dotnetRoots(props.workspace());
   return (
     <div class="topbar">
@@ -168,7 +168,7 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
         <IconButton
           icon="play"
           cls="run"
-          title={startupProject() ? `Run ${stem(startupProject())} (Ctrl+F5)` : "Run: choose a startup project in Solution Explorer"}
+          title={startupProject() ? `Run ${startupName()} (Ctrl+F5)` : "Run: choose a startup project in Solution Explorer"}
           disabled={!startupProject() || !!running() || debugActive()}
           onClick={() => void startRun(startupProject()!)}
         />
@@ -210,6 +210,7 @@ const ACTIVITY_TOP = [
   { id: "find", icon: "search" as IconName, title: "Find in Files (Ctrl+Shift+F)" },
   { id: "problems", icon: "triangle-alert" as IconName, title: "Problems" },
   { id: "tests", icon: "flask-conical" as IconName, title: "Tests (Run All: Ctrl+R, A)" },
+  { id: "npm", icon: "package" as IconName, title: "NPM Scripts" },
 ];
 const ACTIVITY_BOTTOM = [
   { id: "terminal", icon: "terminal" as IconName, title: "Terminal" },

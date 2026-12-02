@@ -99,7 +99,7 @@ export function setTerminalWorkspace(f: () => string | undefined) {
 
 const FONT = '"JetBrains Mono", "Cascadia Mono", "Cascadia Code", "SF Mono", Menlo, Consolas, monospace';
 
-function makeTerm(host: HTMLElement) {
+export function makeTerm(host: HTMLElement) {
   const term = new Terminal({
     fontFamily: FONT,
     fontSize: 12,
@@ -116,14 +116,14 @@ function makeTerm(host: HTMLElement) {
   return { term, fit, offTheme };
 }
 
-function dataChannel(term: Terminal) {
+export function dataChannel(term: Terminal) {
   const ch = new Channel<ArrayBuffer>();
   ch.onmessage = (buf) => term.write(new Uint8Array(buf));
   return ch;
 }
 
 /** Keystrokes -> PTY, and keep the PTY size equal to the fitted size. */
-function wire(term: Terminal, fit: FitAddon, host: HTMLElement, session: () => number | null) {
+export function wire(term: Terminal, fit: FitAddon, host: HTMLElement, session: () => number | null) {
   const input = term.onData((data) => {
     const s = session();
     if (s !== null) void invoke("term_write", { session: s, data });
@@ -150,7 +150,7 @@ function wire(term: Terminal, fit: FitAddon, host: HTMLElement, session: () => n
 
 /** Focus xterm when the panel is clicked or becomes the active tab, and re-fit
  * (it may have been hidden or moved while inactive). */
-function focusOnActivate(
+export function focusOnActivate(
   element: HTMLElement,
   params: { api: { onDidActiveChange: (f: (e: { isActive: boolean }) => void) => { dispose(): void } } },
   term: () => Terminal | undefined,

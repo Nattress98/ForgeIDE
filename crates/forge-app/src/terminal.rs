@@ -26,7 +26,7 @@ const CLAUDE_STOP_TIMEOUT: Duration = Duration::from_secs(5);
 
 #[derive(Default)]
 pub struct TermState {
-    manager: TerminalManager,
+    pub(crate) manager: TerminalManager,
     /// The managed Claude session (at most one per window for now).
     claude: Mutex<Option<ClaudeSession>>,
     /// Headroom proxy port of the live Claude session, if it is wrapped.
@@ -39,8 +39,8 @@ pub struct TermState {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Opened {
-    session: u64,
-    attachment: u32,
+    pub session: u64,
+    pub attachment: u32,
     /// Whether Claude was launched through Headroom, and its proxy port.
     headroom: bool,
     headroom_port: Option<u16>,
@@ -145,6 +145,39 @@ pub fn term_open_shell(
         headroom: false,
         headroom_port: None,
     })
+}
+
+/// Spawn `profile` in `cwd` and attach `on_data` (shared by shell-like launchers).
+pub(crate) fn attach_session(
+    state: &TermState,
+    profile: TerminalProfile,
+    cwd: &std::path::Path,
+    cols: u16,
+    rows: u16,
+    on_data: Channel<InvokeResponseBody>,
+) -> Result<Opened, String> {
+    let id = state
+        .manager
+        .spawn(profile, cwd, cols.max(2), rows.max(2))
+        .map_err(|e| e.to_string())?;
+    let attachment = attach(state, id, on_data)?;
+    Ok(Opened {
+        session: id.0,
+        attachment,
+        headroom: false,
+        headroom_port: None,
+    })
+}
+
+/// Exit code of a session's process, or `None` while it runs (or the session
+/// is gone). Used by script tabs to show Running / Exited and enable Restart.
+#[tauri::command]
+pub fn term_status(state: State<'_, TermState>, session: u64) -> Option<u32> {
+    state
+        .manager
+        .exit_status(SessionId(session))
+        .ok()
+        .flatten()
 }
 
 /// Open (or re-attach to) the managed Claude Code session for `workspace`.

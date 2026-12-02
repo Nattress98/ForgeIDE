@@ -2,7 +2,7 @@
 // folder) and the "active solution" that Build / Test / Add Project target.
 import { createSignal } from "solid-js";
 import type { Workspace } from "./ipc";
-import { setStartupProject, startupProject } from "./buildui";
+import { dotnetStartup, setStartupProject } from "./buildui";
 import { dotnetRoots, norm, pickActiveSolution } from "./rootsutil";
 
 let source: () => Workspace | undefined = () => undefined;
@@ -12,7 +12,7 @@ export const setRootsSource = (fn: () => Workspace | undefined) => (source = fn)
 /** Solution the user picked explicitly (null = derive from the startup project). */
 const [chosen, setChosen] = createSignal<string | null>(null);
 
-export const activeSolution = (): string | null => pickActiveSolution(source(), startupProject(), chosen());
+export const activeSolution = (): string | null => pickActiveSolution(source(), dotnetStartup(), chosen());
 
 /** Make `path` (a .sln/.slnx root) the active solution; its first project becomes the startup project. */
 export function chooseSolution(path: string) {

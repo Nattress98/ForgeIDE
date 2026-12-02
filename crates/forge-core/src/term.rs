@@ -84,7 +84,7 @@ pub enum TerminalProfile {
 }
 
 /// Find an executable on `PATH` (honouring `PATHEXT`-style `.exe` on Windows).
-pub(crate) fn find_on_path(name: &str) -> Option<PathBuf> {
+pub fn find_on_path(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     let candidates: Vec<String> = if cfg!(windows) && Path::new(name).extension().is_none() {
         vec![format!("{name}.exe"), format!("{name}.cmd")]

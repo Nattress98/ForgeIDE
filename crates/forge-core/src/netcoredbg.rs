@@ -209,7 +209,7 @@ pub fn verify_sha256(path: &Path, expected: &str) -> Result<(), NetcoredbgError>
     }
 }
 
-fn run_tool(tool: &'static str, cmd: &mut Command) -> Result<(), NetcoredbgError> {
+pub(crate) fn run_tool(tool: &'static str, cmd: &mut Command) -> Result<(), NetcoredbgError> {
     proc_tree::prepare(cmd);
     let out = cmd.output().map_err(|e| NetcoredbgError::Tool {
         tool,

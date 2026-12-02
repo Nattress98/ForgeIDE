@@ -32,6 +32,7 @@ Distribution key:
 | notify (FS watcher) | — | ? (historically CC0/Artistic-2.0; check current) | ? | Must confirm compatibility before adoption |
 | netcoredbg | 3.2.0-1092 / 3.1.3 | MIT | R | Built from source in Forge CI; include its third-party notices |
 | Microsoft.Diagnostics.DbgShim (netcoredbg dependency) | 10.0.750501 | MIT, **requireLicenseAcceptance** | V\* | Confirm redistribution inside our netcoredbg package |
+| vscode-js-debug (`js-debug-dap-v1.140.1.tar.gz`, standalone DAP server) | v1.140.1 | MIT | V | Runtime DL (licence file read from the archive). Not bundled: downloaded on first JS/Node debug, after user consent, from github.com/microsoft/vscode-js-debug/releases into the Forge data dir. Pinned SHA-256 `c72fab31bcbfdce6ad1f42adfd28eff8d4681dd3b03b5e2e6f9e72e6f9927faf` (1,249,566 bytes), verified before extraction. Runs on the user's own `node`. The archive carries its own LICENSE and bundled third-party notices |
 
 ## B. Downloaded at runtime (never bundled or mirrored)
 
