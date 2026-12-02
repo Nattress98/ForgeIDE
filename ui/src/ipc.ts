@@ -74,6 +74,11 @@ export interface GitEntry {
   index: string | null;
   worktree: string | null;
 }
+export interface GitStash {
+  index: number;
+  message: string;
+}
+
 export interface GitStatus {
   state: "ready" | "noGit" | "noRepo";
   message: string;
@@ -104,6 +109,12 @@ export const ipc = {
   gitShowHead: (root: string, path: string) => invoke<string>("git_show_head", { root, path }),
   gitStage: (root: string, paths: string[]) => invoke<void>("git_stage", { root, paths }),
   gitUnstage: (root: string, paths: string[]) => invoke<void>("git_unstage", { root, paths }),
+  gitDiscard: (root: string, paths: string[]) => invoke<void>("git_discard", { root, paths }),
+  gitStashList: (root: string) => invoke<GitStash[]>("git_stash_list", { root }),
+  gitStashPush: (root: string, message: string) => invoke<string>("git_stash_push", { root, message }),
+  gitStashApply: (root: string, index: number) => invoke<string>("git_stash_apply", { root, index }),
+  gitStashPop: (root: string, index: number) => invoke<string>("git_stash_pop", { root, index }),
+  gitStashDrop: (root: string, index: number) => invoke<string>("git_stash_drop", { root, index }),
   gitCommit: (root: string, message: string) => invoke<void>("git_commit", { root, message }),
   gitBranches: (root: string) => invoke<{ names: string[]; current: string | null }>("git_branches", { root }),
   gitSwitch: (root: string, name: string) => invoke<void>("git_switch", { root, name }),

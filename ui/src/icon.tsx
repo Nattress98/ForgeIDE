@@ -36,6 +36,10 @@ import sunMoon from "lucide-static/icons/sun-moon.svg?raw";
 import terminal from "lucide-static/icons/square-terminal.svg?raw";
 import triangleAlert from "lucide-static/icons/triangle-alert.svg?raw";
 import x from "lucide-static/icons/x.svg?raw";
+import archive from "lucide-static/icons/archive.svg?raw";
+import archiveRestore from "lucide-static/icons/archive-restore.svg?raw";
+import trash2 from "lucide-static/icons/trash-2.svg?raw";
+import undo2 from "lucide-static/icons/undo-2.svg?raw";
 
 const ICONS = {
   "arrow-down-to-line": arrowDownToLine,
@@ -74,6 +78,10 @@ const ICONS = {
   terminal,
   "triangle-alert": triangleAlert,
   x,
+  archive,
+  "archive-restore": archiveRestore,
+  "trash-2": trash2,
+  "undo-2": undo2,
 } as const;
 
 export type IconName = keyof typeof ICONS;

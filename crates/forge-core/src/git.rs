@@ -219,6 +219,80 @@ pub fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
     run(root, &args, LOCAL_TIMEOUT).map(|_| ())
 }
 
+/// Discard unstaged changes in `paths` (empty = all). Tracked files are restored
+/// from the index (`restore --worktree`), so anything already staged is kept;
+/// untracked files/dirs are deleted (`clean`). Conflicted files are skipped.
+pub fn discard(root: &Path, paths: &[String]) -> Result<(), String> {
+    let want: Vec<String> = paths.iter().map(|p| rel(root, p).trim_end_matches('/').to_string()).collect();
+    let (mut tracked, mut untracked) = (Vec::new(), Vec::new());
+    for e in status(root).entries {
+        let Some(w) = e.worktree else { continue };
+        if !want.is_empty() && !want.iter().any(|p| *p == e.path.trim_end_matches('/')) {
+            continue;
+        }
+        match w {
+            '?' => untracked.push(e.path),
+            'U' => {}
+            _ => tracked.push(e.path),
+        }
+    }
+    if !tracked.is_empty() {
+        run(root, &with_paths(&["restore", "--worktree"], &tracked), LOCAL_TIMEOUT)?;
+    }
+    if !untracked.is_empty() {
+        run(root, &with_paths(&["clean", "-f", "-d", "-q"], &untracked), LOCAL_TIMEOUT)?;
+    }
+    Ok(())
+}
+
+/// One entry of the stash stack; `index` is the `stash@{n}` position.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Stash {
+    pub index: u32,
+    pub message: String,
+}
+
+pub fn stash_list(root: &Path) -> Result<Vec<Stash>, String> {
+    let out = text(run(root, &["stash", "list", "--format=%gd%x00%s"], LOCAL_TIMEOUT)?);
+    Ok(out
+        .lines()
+        .filter_map(|l| {
+            let (gd, msg) = l.split_once('\0')?;
+            let index = gd.strip_prefix("stash@{")?.strip_suffix('}')?.parse().ok()?;
+            Some(Stash { index, message: msg.to_string() })
+        })
+        .collect())
+}
+
+/// Stash everything including untracked files. Returns git's message
+/// (e.g. "No local changes to save").
+pub fn stash_push(root: &Path, message: &str) -> Result<String, String> {
+    let mut args = vec!["stash", "push", "-u"];
+    let m = message.trim();
+    if !m.is_empty() {
+        args.extend(["-m", m]);
+    }
+    run(root, &args, LOCAL_TIMEOUT).map(text)
+}
+
+fn stash_op(root: &Path, verb: &str, index: u32) -> Result<String, String> {
+    let r = format!("stash@{{{index}}}");
+    run(root, &["stash", verb, &r], LOCAL_TIMEOUT).map(text)
+}
+
+pub fn stash_apply(root: &Path, index: u32) -> Result<String, String> {
+    stash_op(root, "apply", index)
+}
+
+/// Like apply, but git keeps the stash if applying conflicts.
+pub fn stash_pop(root: &Path, index: u32) -> Result<String, String> {
+    stash_op(root, "pop", index)
+}
+
+pub fn stash_drop(root: &Path, index: u32) -> Result<String, String> {
+    stash_op(root, "drop", index)
+}
+
 pub fn commit(root: &Path, message: &str) -> Result<(), String> {
     if message.trim().is_empty() {
         return Err("Enter a commit message".into());
@@ -267,6 +341,7 @@ mod tests {
         git(d.path(), &["config", "user.email", "t@example.com"]);
         git(d.path(), &["config", "user.name", "T"]);
         git(d.path(), &["config", "commit.gpgsign", "false"]);
+        git(d.path(), &["config", "core.autocrlf", "false"]); // exact file contents in asserts
         d
     }
 
@@ -324,6 +399,69 @@ mod tests {
         assert_eq!(status(&root).entries[0].index, Some('M'));
         unstage(&root, &[]).unwrap();
         assert_eq!(status(&root).entries[0].index, None);
+    }
+
+    fn committed_repo() -> (tempfile::TempDir, PathBuf) {
+        let d = repo();
+        let root = repo_root(d.path()).unwrap();
+        std::fs::write(root.join("a.txt"), "one\n").unwrap();
+        std::fs::write(root.join("b.txt"), "bee\n").unwrap();
+        stage(&root, &[]).unwrap();
+        commit(&root, "init").unwrap();
+        (d, root)
+    }
+
+    #[test]
+    fn discard_tracked_untracked_and_keeps_staged() {
+        let (_d, root) = committed_repo();
+        std::fs::write(root.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(root.join("new.txt"), "n").unwrap();
+        // b: staged edit, then a further unstaged edit; discard keeps the staged part.
+        std::fs::write(root.join("b.txt"), "staged\n").unwrap();
+        stage(&root, &["b.txt".into()]).unwrap();
+        std::fs::write(root.join("b.txt"), "staged+more\n").unwrap();
+
+        discard(&root, &["a.txt".into()]).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one\n");
+        assert!(root.join("new.txt").exists());
+
+        discard(&root, &[]).unwrap();
+        assert!(!root.join("new.txt").exists());
+        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "staged\n");
+        let s = status(&root);
+        assert_eq!(s.entries.len(), 1);
+        assert_eq!((s.entries[0].index, s.entries[0].worktree), (Some('M'), None));
+    }
+
+    #[test]
+    fn stash_push_list_apply_pop_drop() {
+        let (_d, root) = committed_repo();
+        assert!(stash_list(&root).unwrap().is_empty());
+        std::fs::write(root.join("a.txt"), "changed\n").unwrap();
+        std::fs::write(root.join("new.txt"), "n").unwrap();
+        stash_push(&root, "my work").unwrap();
+        assert!(status(&root).entries.is_empty()); // untracked included
+        let l = stash_list(&root).unwrap();
+        assert_eq!(l.len(), 1);
+        assert_eq!(l[0].index, 0);
+        assert!(l[0].message.contains("my work"), "{}", l[0].message);
+
+        stash_apply(&root, 0).unwrap();
+        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "changed\n");
+        assert!(root.join("new.txt").exists());
+        assert_eq!(stash_list(&root).unwrap().len(), 1); // apply keeps it
+
+        discard(&root, &[]).unwrap();
+        stash_pop(&root, 0).unwrap();
+        assert!(stash_list(&root).unwrap().is_empty());
+        assert_eq!(status(&root).entries.len(), 2);
+
+        stash_push(&root, "").unwrap();
+        stash_drop(&root, 0).unwrap();
+        assert!(stash_list(&root).unwrap().is_empty());
+        assert!(stash_drop(&root, 0).is_err());
+        assert!(stash_push(&root, "nothing").is_ok()); // "No local changes to save"
+        assert!(stash_list(&root).unwrap().is_empty());
     }
 
     #[test]

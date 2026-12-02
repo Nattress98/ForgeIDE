@@ -1539,6 +1539,27 @@ html[data-theme="light"] body {
 .git-C {
   color: var(--accent);
 }
+.git-collapse {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+}
+.git-stash-new {
+  display: flex;
+  gap: 6px;
+  padding: 2px 10px;
+}
+.git-stash-new input {
+  flex: 1;
+  min-width: 0;
+}
+.git-stash-new .git-btn {
+  white-space: nowrap;
+}
+.git-stash-msg {
+  color: var(--fg);
+}
 .git-msg {
   margin-top: 6px;
   color: var(--fg-dim);

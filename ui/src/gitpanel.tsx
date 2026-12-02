@@ -3,7 +3,8 @@
 // git CLI); this refreshes on file-watcher events (debounced) and after each action.
 import { listen } from "@tauri-apps/api/event";
 import { For, Show, createEffect, createMemo, createRoot, createSignal, onCleanup, type Accessor } from "solid-js";
-import { ipc, type GitEntry, type GitStatus } from "./ipc";
+import { ask } from "@tauri-apps/plugin-dialog";
+import { ipc, type GitEntry, type GitStash, type GitStatus } from "./ipc";
 import { openGitDiff } from "./documents";
 import { appendOutput } from "./buildui";
 import { toast } from "./commands";
@@ -21,6 +22,9 @@ export const gitLetters = createRoot(() =>
   }),
 );
 const [branches, setBranches] = createSignal<string[]>([]);
+const [stashes, setStashes] = createSignal<GitStash[]>([]);
+const [stashOpen, setStashOpen] = createSignal(true);
+const [stashMsg, setStashMsg] = createSignal("");
 const [message, setMessage] = createSignal("");
 const [busy, setBusy] = createSignal(false);
 
@@ -37,8 +41,14 @@ export async function refreshGit() {
     if (my !== epoch) return;
     setGitStatus(st);
     if (st.state === "ready") {
-      const b = await ipc.gitBranches(root).catch(() => ({ names: [] as string[], current: null }));
-      if (my === epoch) setBranches(b.names);
+      const [b, s] = await Promise.all([
+        ipc.gitBranches(root).catch(() => ({ names: [] as string[], current: null })),
+        ipc.gitStashList(root).catch(() => [] as GitStash[]),
+      ]);
+      if (my === epoch) {
+        setBranches(b.names);
+        setStashes(s);
+      }
     }
   } catch (e) {
     if (my === epoch) setGitStatus({ ...EMPTY, message: String(e) });
@@ -93,6 +103,81 @@ async function openDiff(e: GitEntry) {
   }
 }
 
+const confirm = (msg: string) => ask(msg, { title: "Forge", kind: "warning" });
+
+/** Discard unstaged changes after confirming; open editors pick the disk change up via `doc-external`. */
+async function discard(entries: GitEntry[], all: boolean) {
+  if (!entries.length || busy()) return;
+  const names = entries.map((e) => e.path.split("/").pop());
+  const what = all ? `all ${entries.length} unstaged changes` : `changes to ${names[0]}`;
+  const untracked = entries.filter((e) => e.worktree === "?").length;
+  const note = untracked ? ` ${untracked === 1 ? "An untracked file" : `${untracked} untracked files`} will be deleted.` : "";
+  if (!(await confirm(`Discard ${what}? This cannot be undone.${note}`))) return;
+  await act("discard", (r) => ipc.gitDiscard(r, all ? [] : entries.map((e) => e.abs)), "Changes discarded");
+}
+
+/** Run a stash action and show git's output (conflicts arrive as the error). */
+const stashAct = (what: string, f: (root: string) => Promise<string>) =>
+  act(`stash ${what}`, async (r) => {
+    const out = (await f(r)).trim();
+    if (out) appendOutput(`git stash ${what}: ${out}`);
+    toast(out.split("\n")[0] || `Stash ${what} done`);
+  });
+
+async function dropStash(s: GitStash) {
+  if (busy() || !(await confirm(`Drop stash@{${s.index}} (${s.message})? This cannot be undone.`))) return;
+  await stashAct("drop", (r) => ipc.gitStashDrop(r, s.index));
+}
+
+function StashSection() {
+  return (
+    <>
+      <div class="git-section">
+        <span class="git-collapse" onClick={() => setStashOpen(!stashOpen())}>
+          <Icon name={stashOpen() ? "chevron-down" : "chevron-right"} />
+          Stashes ({stashes().length})
+        </span>
+      </div>
+      <Show when={stashOpen()}>
+        <div class="git-stash-new">
+          <input
+            placeholder="Stash message (optional)"
+            value={stashMsg()}
+            onInput={(e) => setStashMsg(e.currentTarget.value)}
+            onKeyDown={(e) => e.key === "Enter" && !busy() && void stashAct("push", (r) => ipc.gitStashPush(r, stashMsg())).then(() => setStashMsg(""))}
+          />
+          <button
+            class="git-btn"
+            title="Stash all changes (including untracked files)"
+            disabled={busy()}
+            onClick={() => void stashAct("push", (r) => ipc.gitStashPush(r, stashMsg())).then(() => setStashMsg(""))}
+          >
+            <Icon name="archive" />
+            Stash all
+          </button>
+        </div>
+        <For each={stashes()}>
+          {(s) => (
+            <div class="git-row" title={`stash@{${s.index}}: ${s.message}`}>
+              <Icon name="archive" class="fi" />
+              <span class="git-dir git-stash-msg">{s.message}</span>
+              <button class="git-btn" title="Apply (keep stash)" disabled={busy()} onClick={() => void stashAct("apply", (r) => ipc.gitStashApply(r, s.index))}>
+                <Icon name="archive-restore" />
+              </button>
+              <button class="git-btn" title="Pop (apply and drop)" disabled={busy()} onClick={() => void stashAct("pop", (r) => ipc.gitStashPop(r, s.index))}>
+                <Icon name="arrow-up-from-line" />
+              </button>
+              <button class="git-btn" title="Drop" disabled={busy()} onClick={() => void dropStash(s)}>
+                <Icon name="trash-2" />
+              </button>
+            </div>
+          )}
+        </For>
+      </Show>
+    </>
+  );
+}
+
 const letter = (c: string | null) => (c === "?" ? "U" : (c ?? ""));
 
 function Row(props: { e: GitEntry; staged: boolean }) {
@@ -108,6 +193,19 @@ function Row(props: { e: GitEntry; staged: boolean }) {
       })()}
       <span class="git-name">{name()}</span>
       <span class="git-dir">{dir()}</span>
+      <Show when={!props.staged}>
+        <button
+          class="git-btn"
+          title={props.e.worktree === "?" ? "Delete untracked file" : "Discard changes"}
+          disabled={busy()}
+          onClick={(ev) => {
+            ev.stopPropagation();
+            void discard([props.e], false);
+          }}
+        >
+          <Icon name="undo-2" />
+        </button>
+      </Show>
       <button
         class="git-btn"
         title={props.staged ? "Unstage" : "Stage"}
@@ -131,6 +229,12 @@ function Section(props: { title: string; entries: GitEntry[]; staged: boolean })
         <span>
           {props.title} ({props.entries.length})
         </span>
+        <span>
+        <Show when={!props.staged}>
+          <button class="git-btn" title="Discard all changes" disabled={busy()} onClick={() => void discard(props.entries, true)}>
+            <Icon name="undo-2" />
+          </button>
+        </Show>
         <button
           class="git-btn"
           title={props.staged ? "Unstage all" : "Stage all"}
@@ -139,6 +243,7 @@ function Section(props: { title: string; entries: GitEntry[]; staged: boolean })
         >
           <Icon name={props.staged ? "minus" : "plus"} />
         </button>
+        </span>
       </div>
       <For each={props.entries}>{(e) => <Row e={e} staged={props.staged} />}</For>
     </Show>
@@ -229,6 +334,7 @@ export function GitPanel(props: { workspace: Accessor<unknown> }) {
             <Show when={!st().entries.length}>
               <div class="placeholder centered">No changes.</div>
             </Show>
+            <StashSection />
           </div>
         </Show>
       </Show>

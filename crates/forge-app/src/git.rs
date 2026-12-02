@@ -36,6 +36,36 @@ pub async fn git_unstage(root: String, paths: Vec<String>) -> Result<(), String>
 }
 
 #[tauri::command]
+pub async fn git_discard(root: String, paths: Vec<String>) -> Result<(), String> {
+    blocking(move || git::discard(&repo(root)?, &paths)).await
+}
+
+#[tauri::command]
+pub async fn git_stash_list(root: String) -> Result<Vec<git::Stash>, String> {
+    blocking(move || git::stash_list(&repo(root)?)).await
+}
+
+#[tauri::command]
+pub async fn git_stash_push(root: String, message: String) -> Result<String, String> {
+    blocking(move || git::stash_push(&repo(root)?, &message)).await
+}
+
+#[tauri::command]
+pub async fn git_stash_apply(root: String, index: u32) -> Result<String, String> {
+    blocking(move || git::stash_apply(&repo(root)?, index)).await
+}
+
+#[tauri::command]
+pub async fn git_stash_pop(root: String, index: u32) -> Result<String, String> {
+    blocking(move || git::stash_pop(&repo(root)?, index)).await
+}
+
+#[tauri::command]
+pub async fn git_stash_drop(root: String, index: u32) -> Result<String, String> {
+    blocking(move || git::stash_drop(&repo(root)?, index)).await
+}
+
+#[tauri::command]
 pub async fn git_commit(root: String, message: String) -> Result<(), String> {
     blocking(move || git::commit(&repo(root)?, &message)).await
 }
