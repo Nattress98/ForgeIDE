@@ -31,6 +31,9 @@ export interface ShellActions {
   openPath: (path: string) => void;
   clearRecent: () => void;
   showShortcuts: () => void;
+  newProject: () => void;
+  addExistingProject: () => void;
+  manageNuget: () => void;
   checkUpdates: () => void;
   resetLayout: () => void;
   restoreSession: Accessor<boolean>;
@@ -85,6 +88,16 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
             </div>
             <div class="menu-item" onClick={() => (setMenu(false), props.actions.openWorkspace(true))}>
               <Icon name="folder-open" /> Open Folder…
+            </div>
+            <div class="menu-sep" />
+            <div class="menu-item" onClick={() => (setMenu(false), props.actions.newProject())}>
+              <Icon name="plus" /> New Project…
+            </div>
+            <div class="menu-item" onClick={() => (setMenu(false), props.actions.addExistingProject())}>
+              <Icon name="file-code" /> Add Existing Project…
+            </div>
+            <div class="menu-item" onClick={() => (setMenu(false), props.actions.manageNuget())}>
+              <Icon name="package" /> Manage NuGet Packages…
             </div>
             <div class="menu-sep" />
             <div class="menu-label">Open Recent</div>

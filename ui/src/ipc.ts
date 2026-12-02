@@ -120,4 +120,42 @@ export const ipc = {
   gitSwitch: (root: string, name: string) => invoke<void>("git_switch", { root, name }),
   gitPull: (root: string) => invoke<string>("git_pull", { root }),
   gitPush: (root: string) => invoke<string>("git_push", { root }),
+  newProjectOptions: () => invoke<NewProjectOptions>("new_project_options"),
+  validateProjectName: (name: string) => invoke<string | null>("validate_project_name", { name }),
+  projectCreate: (req: CreateProjectRequest) => invoke<{ project: string; output: string }>("project_create", { req }),
+  solutionAddProject: (solution: string, project: string) => invoke<string>("solution_add_project", { solution, project }),
+  nugetInstalled: (project: string) => invoke<NugetInstalled[]>("nuget_installed", { project }),
+  nugetSearch: (query: string, prerelease: boolean) => invoke<NugetHit[]>("nuget_search", { query, prerelease }),
+  nugetVersions: (id: string, prerelease: boolean) => invoke<string[]>("nuget_versions", { id, prerelease }),
+  nugetAdd: (project: string, id: string, version?: string) => invoke<string>("nuget_add", { project, id, version }),
+  nugetRemove: (project: string, id: string) => invoke<string>("nuget_remove", { project, id }),
 };
+
+export interface NewProjectOptions {
+  templates: { id: string; name: string; description: string }[];
+  frameworks: { default: string; options: string[] };
+  dotnet: boolean;
+}
+export interface CreateProjectRequest {
+  template: string;
+  name: string;
+  location: string;
+  framework: string | null;
+  solution: string | null;
+}
+export interface NugetInstalled {
+  id: string;
+  requested: string;
+  resolved: string | null;
+  latest: string | null;
+  frameworks: string[];
+}
+export interface NugetHit {
+  id: string;
+  version: string;
+  description: string;
+  authors: string;
+  downloads: number;
+  verified: boolean;
+  versions: string[];
+}

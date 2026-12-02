@@ -34,6 +34,7 @@ import { initEditorCommands, registerShortcut } from "./commands";
 import { initPlacement, kindOf, placementFor } from "./placement";
 import { initShortcuts, openShortcuts } from "./shortcuts";
 import { initGoTo, openGoTo } from "./goto";
+import { addExistingProject, initProjects, openNewProject, openNuget } from "./projects";
 import { GitPanel, initGit } from "./gitpanel";
 import { FindPanel, findTestApi, initFind, openFind } from "./findpanel";
 import { TestsPanel, initTests, runAllTests } from "./testui";
@@ -202,6 +203,9 @@ function StartPage() {
         <button onClick={() => void pickWorkspace(true)}>
           <Icon name="folder-open" /> Open a folder
         </button>
+        <button onClick={openNewProject}>
+          <Icon name="plus" /> New project
+        </button>
       </div>
       <div class="start-keys">
         <div><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> Build</div>
@@ -305,6 +309,9 @@ const actions: ShellActions = {
   openPath: (p) => void loadWorkspace(p).catch(() => {}),
   clearRecent: () => void invoke("recent_clear").then(refreshRecents),
   showShortcuts: openShortcuts,
+  newProject: openNewProject,
+  addExistingProject: () => void addExistingProject(),
+  manageNuget: () => openNuget(),
   checkUpdates: () => void checkForUpdates(true),
   resetLayout,
   restoreSession,
@@ -366,6 +373,19 @@ initDocuments(api);
 initLsp();
 initEditorCommands();
 initGoTo(() => workspace()?.root);
+initProjects({
+  workspace,
+  // After the project set changed: re-read the solution tree (this also
+  // restarts the language server against the new projects). With no workspace
+  // yet, open the new project's folder.
+  reload: async (created) => {
+    const ws = workspace();
+    if (!ws) return created ? loadWorkspace(created.replace(/[\\/][^\\/]*$/, "")).catch(() => {}) : undefined;
+    const fresh = await ipc.openWorkspace(ws.solution ?? ws.root);
+    setWorkspace(fresh);
+    return fresh;
+  },
+});
 initGit(() => workspace()?.root);
 initFind(() => workspace()?.root, () => showPanel(api, "find"));
 initTests(() => workspace()?.root, () => workspace()?.solution ?? undefined, () => showPanel(api, "tests"));

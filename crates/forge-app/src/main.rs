@@ -8,6 +8,7 @@ mod find;
 mod git;
 mod lsp;
 mod perf;
+mod projects;
 mod recent;
 mod terminal;
 mod testrun;
@@ -118,6 +119,15 @@ fn main() {
             git::git_switch,
             git::git_pull,
             git::git_push,
+            projects::new_project_options,
+            projects::validate_project_name,
+            projects::project_create,
+            projects::solution_add_project,
+            projects::nuget_installed,
+            projects::nuget_search,
+            projects::nuget_versions,
+            projects::nuget_add,
+            projects::nuget_remove,
         ])
         .run(tauri::generate_context!())
         .expect("failed to run Forge");

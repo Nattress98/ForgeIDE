@@ -11,6 +11,7 @@ import { setStartupProject, startupProject } from "./buildui";
 import { iconFor } from "./icons";
 import { Icon } from "./icon";
 import { gitLetters } from "./gitpanel";
+import { addExistingProject, openNewProject, openNuget, showContextMenu, type MenuItem } from "./projects";
 
 const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
 
@@ -24,6 +25,29 @@ void listen<{ paths: string[] }>("fs-changed", (e) => {
   }
   setFsTick(next);
 });
+
+// SLICE-13: project / solution actions (context menu + hover buttons).
+const solutionItems = (): MenuItem[] => [
+  { label: "New Project…", run: openNewProject },
+  { label: "Add Existing Project…", run: () => void addExistingProject() },
+];
+const projectItems = (path: string): MenuItem[] => [
+  { label: "Manage NuGet Packages…", run: () => openNuget(path) },
+  ...solutionItems(),
+];
+function HoverButtons(props: { items: { icon: "plus" | "package"; title: string; run: () => void }[] }) {
+  return (
+    <span class="row-actions">
+      <For each={props.items}>
+        {(i) => (
+          <button class="icon-btn" title={i.title} onClick={(e) => (e.stopPropagation(), i.run())}>
+            <Icon name={i.icon} />
+          </button>
+        )}
+      </For>
+    </span>
+  );
+}
 
 const indent = (depth: number) => ({ "padding-left": `${depth * 12 + 6}px` });
 
@@ -85,6 +109,7 @@ function EntryRow(props: { entry: DirEntry; depth: number }) {
         style={indent(props.depth)}
         onClick={click}
         onDblClick={() => isSln && void openDocument(props.entry.path)}
+        onContextMenu={(e) => (isSln || isProj) && showContextMenu(e, isProj ? projectItems(props.entry.path) : solutionItems())}
         title={isSln ? `${props.entry.path}\nClick: expand projects · Double-click: open file` : props.entry.path}
       >
         <Chevron open={open()} visible={props.entry.isDir || isSln} />
@@ -92,6 +117,12 @@ function EntryRow(props: { entry: DirEntry; depth: number }) {
           <Icon name={open() ? "folder-open" : "folder"} class="fi fi-folder" />
         </Show>
         <span class="tree-label">{props.entry.name}</span>
+        <Show when={isProj}>
+          <HoverButtons items={[{ icon: "package", title: "Manage NuGet Packages…", run: () => openNuget(props.entry.path) }]} />
+        </Show>
+        <Show when={isSln}>
+          <HoverButtons items={[{ icon: "plus", title: "New Project…", run: openNewProject }]} />
+        </Show>
         <Show when={!props.entry.isDir && gitLetters().get(norm(props.entry.path))}>{(l) => <span class={`git-letter git-${l()}`}>{l()}</span>}</Show>
       </div>
       <Show when={props.entry.isDir && open()}>
@@ -142,6 +173,10 @@ function NodeRow(props: { node: TreeNode; depth: number }) {
           if (n.kind === "project" && n.path && !n.missing) setStartupProject(n.path);
         }}
         onDblClick={() => n.kind === "project" && n.path && void openDocument(n.path)}
+        onContextMenu={(e) => {
+          if (n.kind === "solution") showContextMenu(e, solutionItems());
+          else if (n.kind === "project" && n.path && !n.missing) showContextMenu(e, projectItems(n.path));
+        }}
         title={n.missing ? `${n.path} (missing on disk)` : n.kind === "project" ? `${n.path}\nClick: set as startup project · Double-click: open project file` : (n.path ?? n.name)}
       >
         <Chevron open={open()} />
@@ -151,6 +186,12 @@ function NodeRow(props: { node: TreeNode; depth: number }) {
           <span class="startup-tag" title="Startup project">▶</span>
         </Show>
         {n.kind === "project" && supportBadge(n.support)}
+        <Show when={n.kind === "solution"}>
+          <HoverButtons items={[{ icon: "plus", title: "New Project…", run: openNewProject }]} />
+        </Show>
+        <Show when={n.kind === "project" && n.path && !n.missing}>
+          <HoverButtons items={[{ icon: "package", title: "Manage NuGet Packages…", run: () => openNuget(n.path!) }]} />
+        </Show>
       </div>
       <Show when={open()}>
         <For each={n.children}>{(c) => <NodeRow node={c} depth={props.depth + 1} />}</For>
