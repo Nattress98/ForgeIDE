@@ -142,6 +142,20 @@ async function compare(doc: OpenDoc) {
   });
 }
 
+/** Diff of a file's HEAD text against its working copy, as an editor tab (SLICE-11). */
+export async function openGitDiff(path: string, head: string) {
+  const doc = await ensureDoc(path);
+  const id = `diff:git:${doc.id}`;
+  dock.getPanel(id)?.api.close();
+  dock.addPanel({
+    id,
+    position: placementFor("editor", ["solution", "git"]),
+    component: "diff",
+    title: `${doc.name} (HEAD ↔ working)`,
+    params: { docId: doc.id, disk: head },
+  });
+}
+
 function onExternal(change: ExternalChange) {
   const doc = docs.get(change.id);
   if (!doc) return;

@@ -66,6 +66,25 @@ export interface ExternalChange {
   edits: EditDto[];
 }
 
+export interface GitEntry {
+  path: string;
+  abs: string;
+  origPath: string | null;
+  /** Porcelain status letters; null = unchanged on that side. */
+  index: string | null;
+  worktree: string | null;
+}
+export interface GitStatus {
+  state: "ready" | "noGit" | "noRepo";
+  message: string;
+  root: string;
+  branch: string | null;
+  detachedAt: string | null;
+  upstream: string | null;
+  ahead: number;
+  behind: number;
+  entries: GitEntry[];
+}
 export const ipc = {
   openWorkspace: (path: string) => invoke<Workspace>("open_workspace", { path }),
   solutionTree: (path: string) => invoke<TreeNode>("open_solution_tree", { path }),
@@ -81,4 +100,13 @@ export const ipc = {
   docDiskText: (id: number) => invoke<string>("doc_disk_text", { id }),
   docAcceptDisk: (id: number) => invoke<{ version: number; edits: EditDto[] }>("doc_accept_disk", { id }),
   docKeepLocal: (id: number) => invoke<void>("doc_keep_local", { id }),
+  gitStatus: (root: string) => invoke<GitStatus>("git_status", { root }),
+  gitShowHead: (root: string, path: string) => invoke<string>("git_show_head", { root, path }),
+  gitStage: (root: string, paths: string[]) => invoke<void>("git_stage", { root, paths }),
+  gitUnstage: (root: string, paths: string[]) => invoke<void>("git_unstage", { root, paths }),
+  gitCommit: (root: string, message: string) => invoke<void>("git_commit", { root, message }),
+  gitBranches: (root: string) => invoke<{ names: string[]; current: string | null }>("git_branches", { root }),
+  gitSwitch: (root: string, name: string) => invoke<void>("git_switch", { root, name }),
+  gitPull: (root: string) => invoke<string>("git_pull", { root }),
+  gitPush: (root: string) => invoke<string>("git_push", { root }),
 };

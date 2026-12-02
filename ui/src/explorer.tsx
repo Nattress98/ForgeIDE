@@ -10,6 +10,7 @@ import { activeInfo, openDocument } from "./documents";
 import { setStartupProject, startupProject } from "./buildui";
 import { iconFor } from "./icons";
 import { Icon } from "./icon";
+import { gitLetters } from "./gitpanel";
 
 const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
 
@@ -91,6 +92,7 @@ function EntryRow(props: { entry: DirEntry; depth: number }) {
           <Icon name={open() ? "folder-open" : "folder"} class="fi fi-folder" />
         </Show>
         <span class="tree-label">{props.entry.name}</span>
+        <Show when={!props.entry.isDir && gitLetters().get(norm(props.entry.path))}>{(l) => <span class={`git-letter git-${l()}`}>{l()}</span>}</Show>
       </div>
       <Show when={props.entry.isDir && open()}>
         <DirListing dir={props.entry.path} depth={props.depth + 1} />

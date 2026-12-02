@@ -34,6 +34,7 @@ import { initEditorCommands, registerShortcut } from "./commands";
 import { initPlacement, kindOf, placementFor } from "./placement";
 import { initShortcuts, openShortcuts } from "./shortcuts";
 import { initGoTo, openGoTo } from "./goto";
+import { GitPanel, initGit } from "./gitpanel";
 import { FindPanel, findTestApi, initFind, openFind } from "./findpanel";
 import { applyTheme, editorOptions, theme } from "./theme";
 import { Icon } from "./icon";
@@ -233,7 +234,6 @@ function welcomePanel(): IContentRenderer {
   };
 }
 
-const placeholder = (text: string) => () => solidPanel(() => <div class="placeholder centered">{text}</div>);
 
 const PANELS: Record<string, { title: string; component: string; position?: (api: DockviewApi) => AddPanelOptions["position"] }> = {
   welcome: { title: "Start", component: "welcome" },
@@ -334,7 +334,7 @@ api = createDockview(document.getElementById("dock")!, {
       case "solution":
         return solidPanel(() => <Explorer workspace={workspace} status={status} onOpen={(d) => void pickWorkspace(d)} />);
       case "git":
-        return placeholder("Git integration arrives in a later slice (status, diff, stage, commit, branches).")();
+        return solidPanel(() => <GitPanel workspace={workspace} />);
       case "terminal":
         return shellPanel();
       case "claude":
@@ -361,6 +361,7 @@ initDocuments(api);
 initLsp();
 initEditorCommands();
 initGoTo(() => workspace()?.root);
+initGit(() => workspace()?.root);
 initFind(() => workspace()?.root, () => showPanel(api, "find"));
 setPanelActivator((id) => api.getPanel(id)?.api.setActive());
 initDebug({
