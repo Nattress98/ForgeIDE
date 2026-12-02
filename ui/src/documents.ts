@@ -149,7 +149,7 @@ export async function openGitDiff(path: string, head: string) {
   dock.getPanel(id)?.api.close();
   dock.addPanel({
     id,
-    position: placementFor("editor", ["solution", "git"]),
+    position: editorPosition(),
     component: "diff",
     title: `${doc.name} (HEAD ↔ working)`,
     params: { docId: doc.id, disk: head },

@@ -2,7 +2,7 @@
 // switcher, pull/push. All git work happens in Rust (`forge_core::git`, via the
 // git CLI); this refreshes on file-watcher events (debounced) and after each action.
 import { listen } from "@tauri-apps/api/event";
-import { For, Show, createEffect, createMemo, createSignal, onCleanup, type Accessor } from "solid-js";
+import { For, Show, createEffect, createMemo, createRoot, createSignal, onCleanup, type Accessor } from "solid-js";
 import { ipc, type GitEntry, type GitStatus } from "./ipc";
 import { openGitDiff } from "./documents";
 import { appendOutput } from "./buildui";
@@ -13,11 +13,13 @@ import { Icon } from "./icon";
 const EMPTY: GitStatus = { state: "noRepo", message: "", root: "", branch: null, detachedAt: null, upstream: null, ahead: 0, behind: 0, entries: [] };
 export const [gitStatus, setGitStatus] = createSignal<GitStatus>(EMPTY);
 /** Lower-cased, `/`-separated absolute path -> status letter (worktree side wins), for Solution Explorer. */
-export const gitLetters = createMemo(() => {
-  const m = new Map<string, string>();
-  for (const e of gitStatus().entries) m.set(e.abs.replace(/\\/g, "/").toLowerCase(), letter(e.worktree ?? e.index));
-  return m;
-});
+export const gitLetters = createRoot(() =>
+  createMemo(() => {
+    const m = new Map<string, string>();
+    for (const e of gitStatus().entries) m.set(e.abs.replace(/\\/g, "/").toLowerCase(), letter(e.worktree ?? e.index));
+    return m;
+  }),
+);
 const [branches, setBranches] = createSignal<string[]>([]);
 const [message, setMessage] = createSignal("");
 const [busy, setBusy] = createSignal(false);
@@ -50,8 +52,14 @@ const scheduleRefresh = () => {
 
 export function initGit(root: () => string | undefined) {
   getRoot = root;
+  // Refresh on workspace change even while the Git tab is hidden (Explorer letters need it).
+  createRoot(() => createEffect(() => (root(), void refreshGit())));
   void listen("fs-changed", scheduleRefresh);
   void listen("doc-external", scheduleRefresh);
+  // The watcher ignores .git, so commits/switches from the terminal (or Claude) are
+  // picked up by focus and a light poll instead.
+  window.addEventListener("focus", scheduleRefresh);
+  setInterval(() => document.visibilityState === "visible" && !busy() && void refreshGit(), 5000);
 }
 
 /** Run a git action, surface failures in Output + a toast, then refresh. */
@@ -138,10 +146,6 @@ function Section(props: { title: string; entries: GitEntry[]; staged: boolean })
 }
 
 export function GitPanel(props: { workspace: Accessor<unknown> }) {
-  createEffect(() => {
-    props.workspace();
-    void refreshGit();
-  });
   onCleanup(() => clearTimeout(timer));
   const st = gitStatus;
   const staged = () => st().entries.filter((e) => e.index);
