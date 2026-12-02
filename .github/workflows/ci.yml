@@ -150,7 +150,19 @@ jobs:
       - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
       - run: cargo build --release -p forge-app --locked
+      - name: WebView2 runtime (diagnostics)
+        shell: pwsh
+        run: |
+          Get-ItemProperty 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}' -ErrorAction SilentlyContinue | Select-Object pv, name
+          query session
+          exit 0
       - run: node ui/tests/smoke.mjs target/release/forge.exe
+      - name: Diagnostics on failure
+        if: failure()
+        shell: pwsh
+        run: |
+          Get-Process forge, msedgewebview2 -ErrorAction SilentlyContinue | Format-Table Id, ProcessName, SessionId, StartTime
+          netstat -ano | Select-String LISTENING
 
   licences:
     name: licence + advisory gate

@@ -30,7 +30,8 @@ const app = spawn(exe, [], {
     // tests from saved layouts.
     WEBVIEW2_USER_DATA_FOLDER: fs.mkdtempSync(path.join(os.tmpdir(), "forge-wv2-")),
   },
-  stdio: "ignore",
+  // Forge's own output goes to the job log so CI failures are diagnosable.
+  stdio: ["ignore", "inherit", "inherit"],
 });
 
 let ws;
