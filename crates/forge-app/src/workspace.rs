@@ -8,6 +8,7 @@ use std::path::{Path, PathBuf};
 
 use forge_core::discovery::{CandidateKind, discover};
 use forge_core::fssync::normalize_path;
+use forge_core::roots::{RootKind, detect_roots};
 use forge_core::project::{Os, Tier, read_project_static, support_tier};
 use forge_core::solution::{Solution, SolutionNode};
 use forge_core::toolchain::{self, DotnetStatus, Toolchain};
@@ -98,6 +99,23 @@ pub struct WorkspaceDto {
     startup: Option<String>,
     /// Human-readable toolchain summary, e.g. ".NET SDK 10.0.404".
     toolchain: String,
+    /// SLICE-14: detected solutions and JS/TS package roots (folder workspaces;
+    /// a single opened solution yields just that solution).
+    roots: Vec<RootDto>,
+    /// Detection hit its time/entry cap, so `roots` may be incomplete.
+    roots_truncated: bool,
+}
+
+/// `kind` is `"dotnet"` (path = .sln/.slnx) or `"node"` (path = package dir).
+/// Shared shape for the TypeScript server and npm runner features.
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct RootDto {
+    kind: &'static str,
+    path: String,
+    name: String,
+    /// For `dotnet` roots: project files listed by the solution (existing or not).
+    projects: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -209,6 +227,40 @@ struct Loaded {
     tree: TreeNode,
     startup: Option<String>,
     projects: Vec<PathBuf>,
+    /// Every solution Roslyn should know about (see `lsp::Target`).
+    solutions: Vec<PathBuf>,
+    roots: Vec<RootDto>,
+    roots_truncated: bool,
+}
+
+/// All project files named by a solution tree (any language, existing or not).
+fn all_projects(n: &TreeNode, out: &mut Vec<String>) {
+    if n.kind == "project"
+        && let Some(p) = &n.path
+    {
+        out.push(p.clone());
+    }
+    for c in &n.children {
+        all_projects(c, out);
+    }
+}
+
+fn dotnet_root(path: &Path, tc: &Toolchain) -> (RootDto, Vec<PathBuf>) {
+    let mut projects = Vec::new();
+    let mut loadable = Vec::new();
+    if let Ok(t) = solution_tree(path, tc) {
+        all_projects(&t, &mut projects);
+        collect_projects(&t, &mut loadable);
+    }
+    (
+        RootDto {
+            kind: "dotnet",
+            path: path.display().to_string(),
+            name: file_stem(path),
+            projects,
+        },
+        loadable,
+    )
 }
 
 /// A folder is shown as its real file tree (`dir` root); solutions inside it
@@ -216,17 +268,45 @@ struct Loaded {
 /// discovered projects) is what Build and IntelliSense use.
 fn load(path: &Path, tc: &Toolchain) -> Result<Loaded, String> {
     if path.is_dir() {
-        let found = discover(path);
-        let solution = found
+        let det = detect_roots(path);
+        let mut roots = Vec::new();
+        let mut solutions = Vec::new();
+        let mut loadable: Vec<PathBuf> = Vec::new();
+        for r in &det.roots {
+            match r.kind {
+                RootKind::Dotnet => {
+                    let (dto, projs) = dotnet_root(&r.path, tc);
+                    for p in projs {
+                        if !loadable.contains(&p) {
+                            loadable.push(p);
+                        }
+                    }
+                    solutions.push(r.path.clone());
+                    roots.push(dto);
+                }
+                RootKind::Node => roots.push(RootDto {
+                    kind: "node",
+                    path: r.path.display().to_string(),
+                    name: r.name.clone(),
+                    projects: vec![],
+                }),
+            }
+        }
+        // Default (active) solution: the topmost one.
+        let solution = solutions
             .iter()
-            .filter(|c| c.kind == CandidateKind::Solution)
-            .min_by_key(|c| c.path.components().count())
-            .map(|c| c.path.clone());
-        let projects: Vec<PathBuf> = found
-            .iter()
-            .filter(|c| c.kind == CandidateKind::Project)
-            .map(|c| c.path.clone())
-            .collect();
+            .min_by_key(|p| p.components().count())
+            .cloned();
+        // No solution at all: fall back to loose project files.
+        let projects: Vec<PathBuf> = if solutions.is_empty() {
+            discover(path)
+                .into_iter()
+                .filter(|c| c.kind == CandidateKind::Project)
+                .map(|c| c.path)
+                .collect()
+        } else {
+            loadable
+        };
         let startup = match &solution {
             Some(s) => solution_tree(s, tc).ok().and_then(|t| first_project(&t)),
             None => projects.first().map(|p| p.display().to_string()),
@@ -249,6 +329,9 @@ fn load(path: &Path, tc: &Toolchain) -> Result<Loaded, String> {
             tree,
             startup,
             projects,
+            solutions,
+            roots,
+            roots_truncated: det.truncated,
         });
     }
     if !is_solution(path) {
@@ -260,12 +343,16 @@ fn load(path: &Path, tc: &Toolchain) -> Result<Loaded, String> {
     let tree = solution_tree(path, tc)?;
     let mut projects = Vec::new();
     collect_projects(&tree, &mut projects);
+    let (root_dto, _) = dotnet_root(path, tc);
     Ok(Loaded {
         root: path.parent().unwrap_or(Path::new(".")).to_path_buf(),
         solution: Some(path.to_path_buf()),
         startup: first_project(&tree),
         tree,
         projects,
+        solutions: vec![path.to_path_buf()],
+        roots: vec![root_dto],
+        roots_truncated: false,
     })
 }
 
@@ -348,6 +435,9 @@ pub async fn open_workspace(
         tree,
         startup,
         projects,
+        solutions,
+        roots,
+        roots_truncated,
     } = tauri::async_runtime::spawn_blocking({
         let p = p.clone();
         move || load(&p, toolchain())
@@ -356,13 +446,15 @@ pub async fn open_workspace(
     .map_err(|e| e.to_string())??;
     crate::recent::add(&app, &p);
     docs::watch_root(&app, &state, &root)?;
-    crate::lsp::workspace_opened(&app, &root, solution.clone(), projects);
+    crate::lsp::workspace_opened(&app, &root, solutions, projects);
     Ok(WorkspaceDto {
         root: root.display().to_string(),
         solution: solution.map(|s| s.display().to_string()),
         tree,
         startup,
         toolchain: describe(tc),
+        roots,
+        roots_truncated,
     })
 }
 

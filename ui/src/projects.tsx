@@ -2,6 +2,7 @@
 // Existing Project, Manage NuGet Packages dialog and a small context menu for
 // Solution Explorer nodes. All work is done by the .NET CLI in the Rust core;
 // the CLI output goes to the Output panel and failures to toasts.
+import { activeSolution } from "./roots";
 import { For, Show, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
@@ -37,7 +38,7 @@ export const showContextMenu = (e: MouseEvent, items: MenuItem[]) => {
 };
 
 export async function addExistingProject() {
-  const sln = deps.workspace()?.solution;
+  const sln = activeSolution();
   if (!sln) return toast("Open a solution (.sln / .slnx) first");
   const picked = await pickPath({ title: "Add existing project", filters: [{ name: "Projects", extensions: ["csproj", "vbproj", "fsproj"] }] });
   if (typeof picked !== "string") return;
@@ -129,9 +130,9 @@ function NewProject(props: { onClose: () => void }) {
   const [template, setTemplate] = createSignal("console");
   const [name, setName] = createSignal("");
   const [nameErr, setNameErr] = createSignal<string | null>(null);
-  const [location, setLocation] = createSignal(ws ? (ws.solution ? dirname(ws.solution) : ws.root) : "");
+  const [location, setLocation] = createSignal(ws ? (activeSolution() ? dirname(activeSolution()!) : ws.root) : "");
   const [framework, setFramework] = createSignal("");
-  const [addToSln, setAddToSln] = createSignal(!!ws?.solution);
+  const [addToSln, setAddToSln] = createSignal(!!activeSolution());
   const [busy, setBusy] = createSignal(false);
   const [error, setError] = createSignal("");
   void ipc.newProjectOptions().then((o) => (setOpts(o), setFramework(o.frameworks.default)));
@@ -161,7 +162,7 @@ function NewProject(props: { onClose: () => void }) {
         name: name(),
         location: location().trim(),
         framework: framework() && framework() !== o.frameworks.default ? framework() : null,
-        solution: addToSln() && ws?.solution ? ws.solution : null,
+        solution: addToSln() && activeSolution() ? activeSolution() : null,
       });
       appendOutput(r.output);
       toast(`Created ${name()}`);
@@ -213,7 +214,7 @@ function NewProject(props: { onClose: () => void }) {
                   <For each={o().frameworks.options}>{(f) => <option value={f}>{f}{f === o().frameworks.default ? " (SDK default)" : ""}</option>}</For>
                 </select>
               </label>
-              <Show when={ws?.solution}>
+              <Show when={activeSolution()}>
                 <label class="form-check">
                   <input type="checkbox" checked={addToSln()} onChange={(e) => setAddToSln(e.currentTarget.checked)} /> Add to current solution
                 </label>

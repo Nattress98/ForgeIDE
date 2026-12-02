@@ -20,6 +20,7 @@ pub mod nuget;
 mod proc_tree;
 pub use proc_tree::no_window;
 pub mod project;
+pub mod roots;
 pub mod roslyn;
 pub mod run;
 pub mod scaffold;

@@ -1,4 +1,6 @@
 // App chrome: top bar, activity bar, status bar.
+import { activeSolution, chooseSolution } from "./roots";
+import { dotnetRoots } from "./rootsutil";
 import { For, Show, createSignal, type Accessor } from "solid-js";
 import type { Workspace } from "./ipc";
 import { activeInfo } from "./documents";
@@ -72,7 +74,8 @@ function IconButton(props: { icon: IconName; title: string; onClick: () => void;
 export function TopBar(props: { workspace: Accessor<Workspace | undefined>; status: Accessor<string>; actions: ShellActions; recents: Accessor<RecentEntry[]> }) {
   const [menu, setMenu] = createSignal(false);
   const name = () => stem(props.workspace()?.solution ?? props.workspace()?.root) || "No solution";
-  const buildTarget = () => props.workspace()?.solution ?? startupProject();
+  const buildTarget = () => activeSolution() ?? startupProject();
+  const solutions = () => dotnetRoots(props.workspace());
   return (
     <div class="topbar">
       <div class="topbar-left">
@@ -145,6 +148,16 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
           <Icon name="hammer" />
           {buildTarget() ? `Build ${base(buildTarget())}` : "Build"}
         </button>
+        <Show when={solutions().length > 1}>
+          <select
+            class="config solution-picker"
+            title="Active solution (Build / Test)"
+            value={activeSolution() ?? ""}
+            onChange={(e) => chooseSolution(e.currentTarget.value)}
+          >
+            <For each={solutions()}>{(r) => <option value={r.path}>{r.name}</option>}</For>
+          </select>
+        </Show>
         <select class="config" value={configuration()} onChange={(e) => setConfiguration(e.currentTarget.value)} title="Configuration">
           <option>Debug</option>
           <option>Release</option>

@@ -41,6 +41,7 @@ import archiveRestore from "lucide-static/icons/archive-restore.svg?raw";
 import trash2 from "lucide-static/icons/trash-2.svg?raw";
 import undo2 from "lucide-static/icons/undo-2.svg?raw";
 import flaskConical from "lucide-static/icons/flask-conical.svg?raw";
+import hexagon from "lucide-static/icons/hexagon.svg?raw";
 
 const ICONS = {
   "arrow-down-to-line": arrowDownToLine,
@@ -84,6 +85,7 @@ const ICONS = {
   "trash-2": trash2,
   "undo-2": undo2,
   "flask-conical": flaskConical,
+  hexagon,
 } as const;
 
 export type IconName = keyof typeof ICONS;
