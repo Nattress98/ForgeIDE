@@ -13,7 +13,7 @@ export interface Support {
   debug: Tier;
 }
 export interface TreeNode {
-  kind: "solution" | "folder" | "project";
+  kind: "dir" | "solution" | "folder" | "project";
   name: string;
   path: string | null;
   dir: string | null;
@@ -25,6 +25,7 @@ export interface Workspace {
   root: string;
   solution: string | null;
   tree: TreeNode;
+  startup: string | null;
   toolchain: string;
 }
 export interface DirEntry {
@@ -67,7 +68,8 @@ export interface ExternalChange {
 
 export const ipc = {
   openWorkspace: (path: string) => invoke<Workspace>("open_workspace", { path }),
-  listDir: (path: string) => invoke<DirEntry[]>("list_dir", { path }),
+  solutionTree: (path: string) => invoke<TreeNode>("open_solution_tree", { path }),
+  listDir:(path: string) => invoke<DirEntry[]>("list_dir", { path }),
   searchFiles: (root: string, query: string) =>
     invoke<{ name: string; path: string; relative: string }[]>("search_files", { root, query, limit: 100 }),
   docOpen: (path: string) => invoke<DocDto>("doc_open", { path }),

@@ -4,7 +4,7 @@
 // A search box switches to a flat, ranked file-name search (like VS's
 // "Go to File").
 import { listen } from "@tauri-apps/api/event";
-import { For, Show, createEffect, createSignal, onCleanup, type Accessor } from "solid-js";
+import { For, Show, createEffect, createResource, createSignal, onCleanup, type Accessor } from "solid-js";
 import { ipc, type DirEntry, type Support, type TreeNode, type Workspace } from "./ipc";
 import { activeInfo, openDocument } from "./documents";
 import { setStartupProject, startupProject } from "./buildui";
@@ -68,11 +68,25 @@ function DirListing(props: { dir: string; depth: number }) {
 function EntryRow(props: { entry: DirEntry; depth: number }) {
   const [open, setOpen] = createSignal(false);
   const active = () => !props.entry.isDir && activeInfo()?.path && norm(activeInfo()!.path) === norm(props.entry.path);
-  const click = () => (props.entry.isDir ? setOpen(!open()) : void openDocument(props.entry.path));
+  // A solution file in a folder workspace expands in place into its projects.
+  const isSln = !props.entry.isDir && /\.slnx?$/i.test(props.entry.name);
+  const isProj = !props.entry.isDir && /\.(cs|vb|fs)proj$/i.test(props.entry.name);
+  const [sln] = createResource(() => isSln && open() && props.entry.path, (p) => ipc.solutionTree(p).catch(() => undefined));
+  const click = () => {
+    if (props.entry.isDir || isSln) setOpen(!open());
+    else void openDocument(props.entry.path);
+    if (isProj) setStartupProject(props.entry.path);
+  };
   return (
     <>
-      <div class={`tree-row ${active() ? "active" : ""}`} style={indent(props.depth)} onClick={click} title={props.entry.path}>
-        <Chevron open={open()} visible={props.entry.isDir} />
+      <div
+        class={`tree-row ${active() ? "active" : ""}`}
+        style={indent(props.depth)}
+        onClick={click}
+        onDblClick={() => isSln && void openDocument(props.entry.path)}
+        title={isSln ? `${props.entry.path}\nClick: expand projects · Double-click: open file` : props.entry.path}
+      >
+        <Chevron open={open()} visible={props.entry.isDir || isSln} />
         <Show when={props.entry.isDir} fallback={<FileIcon name={props.entry.name} />}>
           <Icon name={open() ? "folder-open" : "folder"} class="fi fi-folder" />
         </Show>
@@ -80,6 +94,9 @@ function EntryRow(props: { entry: DirEntry; depth: number }) {
       </div>
       <Show when={props.entry.isDir && open()}>
         <DirListing dir={props.entry.path} depth={props.depth + 1} />
+      </Show>
+      <Show when={isSln && open() && sln()}>
+        <For each={sln()!.children}>{(c) => <NodeRow node={c} depth={props.depth + 1} />}</For>
       </Show>
     </>
   );
@@ -196,7 +213,7 @@ export function Explorer(props: { workspace: Accessor<Workspace | undefined>; st
               />
             </div>
             <div class="tree">
-              <Show when={query().trim()} fallback={<NodeRow node={ws.tree} depth={0} />}>
+              <Show when={query().trim()} fallback={ws.tree.kind === "dir" ? <DirListing dir={ws.root} depth={0} /> : <NodeRow node={ws.tree} depth={0} />}>
                 <SearchResults root={ws.root} query={query().trim()} />
               </Show>
             </div>

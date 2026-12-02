@@ -21,6 +21,14 @@ fn ui_log(level: String, message: String) {
     eprintln!("[forge ui {level}] {message}");
 }
 
+/// `relaunch()` after an update skips the window-state plugin's save-on-exit, so the UI
+/// calls this first.
+#[tauri::command]
+fn save_window_state(app: tauri::AppHandle) {
+    use tauri_plugin_window_state::{AppHandleExt, StateFlags};
+    let _ = app.save_window_state(StateFlags::all());
+}
+
 fn main() {
     let started = Instant::now();
     let perf = perf::PerfState::new(started, std::env::var_os("FORGE_MEASURE").map(Into::into));
@@ -43,10 +51,12 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             ui_log,
+            save_window_state,
             perf::perf_config,
             perf::perf_report,
             workspace::open_workspace,
             workspace::list_dir,
+            workspace::open_solution_tree,
             workspace::search_files,
             docs::doc_open,
             docs::doc_edit,

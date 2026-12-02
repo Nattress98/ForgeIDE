@@ -13,7 +13,7 @@ import { IStandaloneThemeService } from "monaco-esm/editor/standalone/common/sta
 import { mark, maybeRunMeasurement, reportReady } from "./perf";
 import { activeInfo, closeAllDocuments, documentComponents, documentTabs, documentsTestApi, initDocuments, openDocument, openPaths } from "./documents";
 import { Explorer } from "./explorer";
-import { ipc, type TreeNode, type Workspace } from "./ipc";
+import { ipc, type Workspace } from "./ipc";
 import {
   OutputPanel,
   ProblemsPanel,
@@ -50,15 +50,6 @@ const [status, setStatus] = createSignal("");
 const [activePanel, setActivePanel] = createSignal<string>();
 setTerminalWorkspace(() => workspace()?.root);
 applyTheme(theme());
-
-function firstProject(n: TreeNode): string | null {
-  if (n.kind === "project" && n.path && !n.missing) return n.path;
-  for (const c of n.children) {
-    const p = firstProject(c);
-    if (p) return p;
-  }
-  return null;
-}
 
 const [loading, setLoading] = createSignal<string | null>(null);
 const [recents, setRecents] = createSignal<RecentEntry[]>([]);
@@ -132,30 +123,39 @@ async function loadWorkspace(path: string) {
   setStatus(`Loading ${path}…`);
   setLoading(`Opening ${path}…`);
   // The Claude session belongs to the old workspace; the core stops it, and
-  // the panel is reopened against the new one below.
-  const hadClaude = !!api.getPanel("claude");
-  if (hadClaude) api.getPanel("claude")!.api.close();
+  // the panel is reopened against the new one below, in the same group so the
+  // layout's sizes survive. With no previous workspace there is no session, and
+  // the panel's hint follows workspace() by itself.
+  const claude = workspace() ? api.getPanel("claude") : undefined;
+  const claudeGroup = claude?.group;
+  if (claude) api.removePanel(claude, { removeEmptyGroup: false });
   try {
     const ws = await ipc.openWorkspace(path);
     setWorkspace(ws);
     sessionPath = path;
     saveSession();
     // The start page has done its job once something is open.
-    api.getPanel("welcome")?.api.close();
-    setStartupProject(firstProject(ws.tree));
+    // Keep its (editor) group so the restored layout's sizes don't shift.
+    const welcome = api.getPanel("welcome");
+    if (welcome) api.removePanel(welcome, { removeEmptyGroup: false });
+    setStartupProject(ws.startup);
     setStatus("");
     refreshRecents();
     await nextFrame();
     await nextFrame(); // explorer rendered
     setLoading("Loading projects (IntelliSense)…");
     await waitForLsp(20000);
-    if (hadClaude) showPanel(api, "claude");
     return ws;
   } catch (e) {
     setStatus(`Could not open ${path}: ${e}`);
     throw e;
   } finally {
     setLoading(null);
+    if (claude && !api.getPanel("claude")) {
+      if (claudeGroup && api.groups.includes(claudeGroup))
+        api.addPanel({ id: "claude", component: "claude", title: "Claude", position: { referenceGroup: claudeGroup } });
+      else showPanel(api, "claude");
+    }
   }
 }
 
@@ -361,18 +361,34 @@ initDebug({
 api.onDidActivePanelChange((e) => e.panel && PANELS[e.panel.id] && setActivePanel(e.panel.id));
 
 const saved = localStorage.getItem(LAYOUT_KEY);
+// Document buffers don't survive a restart. Strip their panels from the saved layout
+// (keeping the now-empty groups) rather than closing them after fromJSON, which would
+// remove the groups and re-proportion every sibling's size.
+function withoutDocuments(layout: any) {
+  const isDoc = (id: string) => /^(doc|diff):/.test(id);
+  for (const id of Object.keys(layout.panels ?? {})) if (isDoc(id)) delete layout.panels[id];
+  const walk = (node: any) => {
+    if (node.type === "leaf") {
+      node.data.views = node.data.views.filter((v: string) => !isDoc(v));
+      if (!node.data.views.includes(node.data.activeView)) node.data.activeView = node.data.views[0];
+    } else node.data.forEach(walk);
+  };
+  walk(layout.grid.root);
+  return layout;
+}
+let restoring = true;
 try {
-  if (saved) api.fromJSON(JSON.parse(saved));
+  if (saved) api.fromJSON(withoutDocuments(JSON.parse(saved)));
   else defaultLayout(api);
-  // Document buffers don't survive a restart; drop their restored panels.
-  for (const p of [...api.panels]) if (/^(doc|diff):/.test(p.id)) p.api.close();
   if (!api.getPanel("welcome") && !api.panels.some((p) => p.id.startsWith("doc:"))) showPanel(api, "welcome");
 } catch {
   api.clear();
   defaultLayout(api);
 }
+restoring = false;
 api.onDidLayoutChange(() => {
-  localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON()));
+  // Skip the layout churn while the window/container is still settling at start-up.
+  if (!restoring) localStorage.setItem(LAYOUT_KEY, JSON.stringify(api.toJSON()));
   saveSession();
 });
 window.addEventListener("beforeunload", saveSession);

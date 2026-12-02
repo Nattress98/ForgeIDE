@@ -114,11 +114,10 @@ try {
     await sleep(100);
   }
 
-  await step("open folder workspace lists the project with support info", async () => {
+  await step("open folder workspace shows the folder and picks the project as startup", async () => {
     const wsDto = await evaluate(`window.__forgeTest.openWorkspace(${JSON.stringify(work)})`);
-    const p = wsDto.tree.children.find((c) => c.kind === "project");
-    assert(p && p.name === "modern", `project not found: ${JSON.stringify(wsDto.tree)}`);
-    assert(p.support?.build?.level === "supported", `unexpected support: ${JSON.stringify(p.support)}`);
+    assert(wsDto.tree.kind === "dir", `expected a folder root: ${JSON.stringify(wsDto.tree)}`);
+    assert(/modern\.csproj$/i.test(wsDto.startup ?? ""), `unexpected startup: ${wsDto.startup}`);
   });
 
   await step("open document shows file content", async () => {

@@ -38,7 +38,7 @@ pub const HIDDEN_DIRS: &[&str] = &[".git", "bin", "obj", "node_modules", "target
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct TreeNode {
-    /// `solution` | `folder` (solution folder) | `project`.
+    /// `dir` (folder workspace root) | `solution` | `folder` (solution folder) | `project`.
     kind: &'static str,
     name: String,
     /// Project file path for projects; solution path for the root.
@@ -94,6 +94,8 @@ pub struct WorkspaceDto {
     /// Solution file, if one was opened or found.
     solution: Option<String>,
     tree: TreeNode,
+    /// Default startup project.
+    startup: Option<String>,
     /// Human-readable toolchain summary, e.g. ".NET SDK 10.0.404".
     toolchain: String,
 }
@@ -174,66 +176,105 @@ fn file_stem(p: &Path) -> String {
         .unwrap_or_default()
 }
 
-fn load(path: &Path, tc: &Toolchain) -> Result<(PathBuf, Option<PathBuf>, TreeNode), String> {
-    let is_solution = |p: &Path| {
-        p.extension()
-            .is_some_and(|e| e.eq_ignore_ascii_case("sln") || e.eq_ignore_ascii_case("slnx"))
-    };
-    // A folder: use its first solution if there is one, else list projects.
-    let solution_path = if path.is_dir() {
+fn is_solution(p: &Path) -> bool {
+    p.extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("sln") || e.eq_ignore_ascii_case("slnx"))
+}
+
+/// The solution/project view of one `.sln`/`.slnx`.
+fn solution_tree(sln_path: &Path, tc: &Toolchain) -> Result<TreeNode, String> {
+    let sln = Solution::load(sln_path).map_err(|e| e.to_string())?;
+    Ok(TreeNode {
+        kind: "solution",
+        name: file_stem(sln_path),
+        path: Some(sln_path.display().to_string()),
+        dir: sln_path.parent().map(|d| d.display().to_string()),
+        children: solution_nodes(&sln.root, tc),
+        support: None,
+        missing: false,
+    })
+}
+
+/// First existing project in the tree (the default startup project).
+fn first_project(n: &TreeNode) -> Option<String> {
+    if n.kind == "project" && !n.missing && n.path.is_some() {
+        return n.path.clone();
+    }
+    n.children.iter().find_map(first_project)
+}
+
+struct Loaded {
+    root: PathBuf,
+    solution: Option<PathBuf>,
+    tree: TreeNode,
+    startup: Option<String>,
+    projects: Vec<PathBuf>,
+}
+
+/// A folder is shown as its real file tree (`dir` root); solutions inside it
+/// expand in place (`open_solution_tree`). The topmost solution (else the
+/// discovered projects) is what Build and IntelliSense use.
+fn load(path: &Path, tc: &Toolchain) -> Result<Loaded, String> {
+    if path.is_dir() {
         let found = discover(path);
-        // Only a solution directly in the chosen folder stands in for it; a
-        // solution in a subfolder must not change the workspace to that subfolder.
-        let top_level = |c: &&forge_core::discovery::Candidate| {
-            c.kind == CandidateKind::Solution
-                && c.path
-                    .parent()
-                    .is_some_and(|d| normalize_path(d) == normalize_path(path))
+        let solution = found
+            .iter()
+            .filter(|c| c.kind == CandidateKind::Solution)
+            .min_by_key(|c| c.path.components().count())
+            .map(|c| c.path.clone());
+        let projects: Vec<PathBuf> = found
+            .iter()
+            .filter(|c| c.kind == CandidateKind::Project)
+            .map(|c| c.path.clone())
+            .collect();
+        let startup = match &solution {
+            Some(s) => solution_tree(s, tc).ok().and_then(|t| first_project(&t)),
+            None => projects.first().map(|p| p.display().to_string()),
         };
-        match found.iter().find(top_level) {
-            Some(c) => Some(c.path.clone()),
-            None => {
-                let projects = found
-                    .iter()
-                    .filter(|c| c.kind == CandidateKind::Project)
-                    .map(|c| project_node(file_stem(&c.path), &c.path, tc))
-                    .collect();
-                let tree = TreeNode {
-                    kind: "solution",
-                    name: path
-                        .file_name()
-                        .map(|s| s.to_string_lossy().into_owned())
-                        .unwrap_or_default(),
-                    path: None,
-                    dir: Some(path.display().to_string()),
-                    children: projects,
-                    support: None,
-                    missing: false,
-                };
-                return Ok((path.to_path_buf(), None, tree));
-            }
-        }
-    } else if is_solution(path) {
-        Some(path.to_path_buf())
-    } else {
+        let tree = TreeNode {
+            kind: "dir",
+            name: path
+                .file_name()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default(),
+            path: None,
+            dir: Some(path.display().to_string()),
+            children: vec![],
+            support: None,
+            missing: false,
+        };
+        return Ok(Loaded {
+            root: path.to_path_buf(),
+            solution,
+            tree,
+            startup,
+            projects,
+        });
+    }
+    if !is_solution(path) {
         return Err(format!(
             "{} is not a folder or .sln/.slnx file",
             path.display()
         ));
-    };
-    let sln_path = solution_path.expect("set above");
-    let sln = Solution::load(&sln_path).map_err(|e| e.to_string())?;
-    let root = sln_path.parent().unwrap_or(Path::new(".")).to_path_buf();
-    let tree = TreeNode {
-        kind: "solution",
-        name: file_stem(&sln_path),
-        path: Some(sln_path.display().to_string()),
-        dir: Some(root.display().to_string()),
-        children: solution_nodes(&sln.root, tc),
-        support: None,
-        missing: false,
-    };
-    Ok((root, Some(sln_path), tree))
+    }
+    let tree = solution_tree(path, tc)?;
+    let mut projects = Vec::new();
+    collect_projects(&tree, &mut projects);
+    Ok(Loaded {
+        root: path.parent().unwrap_or(Path::new(".")).to_path_buf(),
+        solution: Some(path.to_path_buf()),
+        startup: first_project(&tree),
+        tree,
+        projects,
+    })
+}
+
+/// Solution view of a `.sln`/`.slnx` found while browsing a folder.
+#[tauri::command]
+pub async fn open_solution_tree(path: String) -> Result<TreeNode, String> {
+    tauri::async_runtime::spawn_blocking(move || solution_tree(Path::new(&path), toolchain()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 fn describe(tc: &Toolchain) -> String {
@@ -300,24 +341,27 @@ pub async fn open_workspace(
             .await
             .map_err(|e| e.to_string())?;
     }
-    let (root, solution, tree, tc) = tauri::async_runtime::spawn_blocking({
+    let tc = toolchain();
+    let Loaded {
+        root,
+        solution,
+        tree,
+        startup,
+        projects,
+    } = tauri::async_runtime::spawn_blocking({
         let p = p.clone();
-        move || {
-            let tc = toolchain();
-            load(&p, tc).map(|(r, s, t)| (r, s, t, tc))
-        }
+        move || load(&p, toolchain())
     })
     .await
     .map_err(|e| e.to_string())??;
     crate::recent::add(&app, &p);
     docs::watch_root(&app, &state, &root)?;
-    let mut projects = Vec::new();
-    collect_projects(&tree, &mut projects);
     crate::lsp::workspace_opened(&app, &root, solution.clone(), projects);
     Ok(WorkspaceDto {
         root: root.display().to_string(),
         solution: solution.map(|s| s.display().to_string()),
         tree,
+        startup,
         toolchain: describe(tc),
     })
 }
