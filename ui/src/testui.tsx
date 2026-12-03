@@ -142,6 +142,19 @@ export const runProject = (p: TestProject) => runAll([{ target: p.path, assembly
 export const runSingle = (p: TestProject, r: TestResult) =>
   runAll([{ target: p.path, filter: r.fullyQualifiedName }], false);
 
+const normPath = (p: string) => p.replace(/\\/g, "/").toLowerCase();
+/** Whether `path` is a discovered test project (xunit / nunit / mstest / Test.Sdk). Loads discovery lazily. */
+export function isTestProject(path: string): boolean {
+  if (!projects().length) void refreshTests();
+  return projects().some((p) => normPath(p.path) === normPath(path));
+}
+/** Run `dotnet test` for one project; results show in the Tests panel and Output. */
+export async function runTestsForProject(path: string) {
+  if (!projects().length) await refreshTests();
+  const p = projects().find((t) => normPath(t.path) === normPath(path));
+  return runAll([{ target: path, assembly: p?.name }], false);
+}
+
 export function initTests(root: () => string | undefined, solution: () => string | undefined, show: () => void) {
   getRoot = root;
   getSolution = solution;

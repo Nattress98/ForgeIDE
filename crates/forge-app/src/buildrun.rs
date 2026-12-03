@@ -14,6 +14,7 @@ use forge_core::diagnostics::Diagnostic;
 use forge_core::launch_settings::read_profiles;
 use forge_core::project::read_project_static;
 use forge_core::run::{RunEvent, RunRequest, start_run};
+use forge_core::run_profiles;
 use serde::Serialize;
 use tauri::State;
 use tauri::ipc::Channel;
@@ -40,6 +41,23 @@ impl ProcState {
         for c in all {
             c.cancel();
         }
+    }
+
+    /// Cancel the given builds/runs; unknown ids are ignored.
+    pub fn cancel_many(&self, ids: &[u32]) {
+        let cs: Vec<Canceller> = {
+            let mut active = self.active.lock().expect("proc lock");
+            ids.iter().filter_map(|i| active.remove(i)).collect()
+        };
+        for c in cs {
+            c.cancel();
+        }
+    }
+
+    /// Number of tracked builds/runs.
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.active.lock().expect("proc lock").len()
     }
 
     pub(crate) fn add(&self, c: Canceller) -> u32 {
@@ -199,6 +217,37 @@ pub fn proc_cancel(state: State<'_, ProcState>, id: u32) {
     }
 }
 
+/// Stop several runs at once (all processes of a run profile).
+#[tauri::command]
+pub fn proc_cancel_many(state: State<'_, ProcState>, ids: Vec<u32>) {
+    state.cancel_many(&ids);
+}
+
+/// Run profiles of a workspace (`.forge/run-profiles.json`).
+#[tauri::command]
+pub fn run_profiles_load(root: String) -> Result<run_profiles::RunProfiles, String> {
+    run_profiles::load(Path::new(&root))
+}
+
+/// Save the run profiles of a workspace.
+#[tauri::command]
+pub fn run_profiles_save(root: String, profiles: run_profiles::RunProfiles) -> Result<(), String> {
+    run_profiles::save(Path::new(&root), &profiles)
+}
+
+/// Which of `projects` can be started with `dotnet run`.
+#[tauri::command]
+pub async fn runnable_projects(projects: Vec<String>) -> Vec<String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        projects
+            .into_iter()
+            .filter(|p| run_profiles::is_runnable_dotnet(Path::new(p)))
+            .collect()
+    })
+    .await
+    .unwrap_or_default()
+}
+
 /// Launch profiles from `Properties/launchSettings.json` (empty if none).
 #[tauri::command]
 pub fn launch_profiles(project: String) -> Vec<LaunchProfileDto> {
@@ -211,4 +260,31 @@ pub fn launch_profiles(project: String) -> Vec<LaunchProfileDto> {
             application_url: p.application_url,
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tracks_many_runs_with_independent_stop() {
+        let state = ProcState::default();
+        let mut ids = Vec::new();
+        for n in 0..3 {
+            // The project does not exist: `dotnet run` fails fast, which is
+            // fine, only the bookkeeping is under test. Skip without dotnet.
+            let Ok(h) = start_run(&RunRequest::new(format!("does-not-exist-{n}.csproj"))) else {
+                return;
+            };
+            ids.push(state.add(h.canceller()));
+        }
+        assert_eq!(state.len(), 3);
+        assert!(ids.windows(2).all(|w| w[0] != w[1]));
+        state.cancel_many(&ids[..2]);
+        assert_eq!(state.len(), 1);
+        state.cancel_many(&[ids[0], 999]); // already stopped / unknown: ignored
+        assert_eq!(state.len(), 1);
+        state.cancel_all();
+        assert_eq!(state.len(), 0);
+    }
 }

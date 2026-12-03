@@ -103,6 +103,8 @@ export interface GitStatus {
 export const ipc = {
   openWorkspace: (path: string) => invoke<Workspace>("open_workspace", { path }),
   solutionTree: (path: string) => invoke<TreeNode>("open_solution_tree", { path }),
+  refreshWorkspaceView: (path: string) => invoke<Workspace>("refresh_workspace_view", { path }),
+  forgeignoreAdd: (root: string, path: string, isDir: boolean) => invoke<void>("forgeignore_add", { root, path, isDir }),
   listDir:(path: string) => invoke<DirEntry[]>("list_dir", { path }),
   searchFiles: (root: string, query: string) =>
     invoke<{ name: string; path: string; relative: string }[]>("search_files", { root, query, limit: 100 }),

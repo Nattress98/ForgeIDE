@@ -24,6 +24,18 @@ const base = (p: string) => p.split(/[\\/]/).pop() ?? p;
 /** Tab title: the script name, plus the package for workspace packages. */
 const refOf = (p: NodePackage, script: string): ScriptRef => ({ dir: p.dir, manager: p.manager, script, pkg: p.name, title: p.isRoot ? script : `${script} (${p.name})` });
 
+/** Whether the package in `dir` has a `test` script. */
+export async function hasNodeTest(dir: string): Promise<boolean> {
+  const pkgs = await invoke<NodePackage[]>("node_packages", { root: dir }).catch(() => [] as NodePackage[]);
+  return pkgs.some((p) => p.dir.replace(/\\/g, "/").toLowerCase() === dir.replace(/\\/g, "/").toLowerCase() && p.scripts.some((s) => s.name === "test"));
+}
+/** Run the package's `test` script in a terminal tab. */
+export async function runNodeTests(dir: string) {
+  const pkgs = await invoke<NodePackage[]>("node_packages", { root: dir }).catch(() => [] as NodePackage[]);
+  const p = pkgs.find((x) => x.dir.replace(/\\/g, "/").toLowerCase() === dir.replace(/\\/g, "/").toLowerCase());
+  if (p?.scripts.some((s) => s.name === "test")) runScript(refOf(p, "test"));
+}
+
 /** Wire the dock integration (called once from main). */
 export function initNpm(o: { openTab: (id: string, title: string, ref: ScriptRef) => void; activate: (id: string) => void }) {
   initNpmTerminals({ open: o.openTab, activate: o.activate });

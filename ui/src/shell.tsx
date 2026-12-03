@@ -4,7 +4,8 @@ import { dotnetRoots } from "./rootsutil";
 import { For, Show, createSignal, type Accessor } from "solid-js";
 import type { Workspace } from "./ipc";
 import { activeInfo } from "./documents";
-import { configuration, dotnetStartup, running, setConfiguration, startBuild, startRun, startupName, startupProject, stop } from "./buildui";
+import { configuration, dotnetStartup, running, setConfiguration, startBuild, startupProject } from "./buildui";
+import { RunControl } from "./runprofiles";
 import {
   debugActive,
   debugContinue,
@@ -165,14 +166,7 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
         <span class="topbar-status">{props.status()}</span>
       </div>
       <div class="topbar-right">
-        <IconButton
-          icon="play"
-          cls="run"
-          title={startupProject() ? `Run ${startupName()} (Ctrl+F5)` : "Run: choose a startup project in Solution Explorer"}
-          disabled={!startupProject() || !!running() || debugActive()}
-          onClick={() => void startRun(startupProject()!)}
-        />
-        <IconButton icon="square" cls="stop" title="Stop (Shift+F5)" disabled={!running()} onClick={stop} />
+        <RunControl workspace={props.workspace} />
         <Show
           when={debugActive()}
           fallback={

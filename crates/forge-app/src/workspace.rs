@@ -7,6 +7,7 @@
 use std::path::{Path, PathBuf};
 
 use forge_core::discovery::{CandidateKind, discover};
+use forge_core::forgeignore::{self, ForgeIgnore};
 use forge_core::fssync::normalize_path;
 use forge_core::roots::{RootKind, detect_roots};
 use forge_core::project::{Os, Tier, read_project_static, support_tier};
@@ -213,6 +214,41 @@ fn solution_tree(sln_path: &Path, tc: &Toolchain) -> Result<TreeNode, String> {
     })
 }
 
+static IGNORE_ROOT: std::sync::Mutex<Option<PathBuf>> = std::sync::Mutex::new(None);
+
+fn set_ignore_root(root: &Path) {
+    if let Ok(mut g) = IGNORE_ROOT.lock() {
+        *g = Some(root.to_path_buf());
+    }
+}
+
+/// `.forgeignore` of the open workspace root (Projects view only).
+fn current_ignore() -> Option<(PathBuf, ForgeIgnore)> {
+    let root = IGNORE_ROOT.lock().ok()?.clone()?;
+    let ig = ForgeIgnore::load(&root);
+    (!ig.is_empty()).then_some((root, ig))
+}
+
+/// Remove ignored projects (and solution folders emptied by that) from a
+/// Projects-view tree. Never used for the file explorer / Show All Files.
+fn prune_ignored(n: &mut TreeNode, root: &Path, ig: &ForgeIgnore) {
+    n.children.retain(|c| {
+        c.kind != "project"
+            || !c
+                .path
+                .as_ref()
+                .is_some_and(|p| ig.is_path_ignored(root, Path::new(p), false))
+    });
+    for c in &mut n.children {
+        let before = c.children.len();
+        prune_ignored(c, root, ig);
+        if c.kind == "folder" && before > 0 && c.children.is_empty() {
+            c.name.clear(); // marker, removed below
+        }
+    }
+    n.children.retain(|c| !(c.kind == "folder" && c.name.is_empty()));
+}
+
 /// First existing project in the tree (the default startup project).
 fn first_project(n: &TreeNode) -> Option<String> {
     if n.kind == "project" && !n.missing && n.path.is_some() {
@@ -268,11 +304,28 @@ fn dotnet_root(path: &Path, tc: &Toolchain) -> (RootDto, Vec<PathBuf>) {
 /// discovered projects) is what Build and IntelliSense use.
 fn load(path: &Path, tc: &Toolchain) -> Result<Loaded, String> {
     if path.is_dir() {
+        set_ignore_root(path);
+        let ignore = ForgeIgnore::load(path);
         let det = detect_roots(path);
         let mut roots = Vec::new();
         let mut solutions = Vec::new();
         let mut loadable: Vec<PathBuf> = Vec::new();
         for r in &det.roots {
+            // `.forgeignore` hides a root from the Projects list only; it stays
+            // loadable (LSP, build) and visible under Show All Files.
+            let hidden = ignore.is_path_ignored(path, &r.path, r.kind == RootKind::Node);
+            if hidden {
+                if r.kind == RootKind::Dotnet {
+                    let (_, projs) = dotnet_root(&r.path, tc);
+                    for p in projs {
+                        if !loadable.contains(&p) {
+                            loadable.push(p);
+                        }
+                    }
+                    solutions.push(r.path.clone());
+                }
+                continue;
+            }
             match r.kind {
                 RootKind::Dotnet => {
                     let (dto, projs) = dotnet_root(&r.path, tc);
@@ -340,14 +393,18 @@ fn load(path: &Path, tc: &Toolchain) -> Result<Loaded, String> {
             path.display()
         ));
     }
-    let tree = solution_tree(path, tc)?;
+    let mut tree = solution_tree(path, tc)?;
     let mut projects = Vec::new();
     collect_projects(&tree, &mut projects);
+    let startup = first_project(&tree);
     let (root_dto, _) = dotnet_root(path, tc);
+    let root = path.parent().unwrap_or(Path::new(".")).to_path_buf();
+    set_ignore_root(&root);
+    prune_ignored(&mut tree, &root, &ForgeIgnore::load(&root));
     Ok(Loaded {
-        root: path.parent().unwrap_or(Path::new(".")).to_path_buf(),
+        root,
         solution: Some(path.to_path_buf()),
-        startup: first_project(&tree),
+        startup,
         tree,
         projects,
         solutions: vec![path.to_path_buf()],
@@ -359,9 +416,46 @@ fn load(path: &Path, tc: &Toolchain) -> Result<Loaded, String> {
 /// Solution view of a `.sln`/`.slnx` found while browsing a folder.
 #[tauri::command]
 pub async fn open_solution_tree(path: String) -> Result<TreeNode, String> {
-    tauri::async_runtime::spawn_blocking(move || solution_tree(Path::new(&path), toolchain()))
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut t = solution_tree(Path::new(&path), toolchain())?;
+        if let Some((root, ig)) = current_ignore() {
+            prune_ignored(&mut t, &root, &ig);
+        }
+        Ok(t)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Re-read the Projects view (roots and tree) without restarting anything;
+/// used when `.forgeignore` changes.
+#[tauri::command]
+pub async fn refresh_workspace_view(path: String) -> Result<WorkspaceDto, String> {
+    let p = normalize_path(Path::new(&path));
+    let l = tauri::async_runtime::spawn_blocking(move || load(&p, toolchain()))
         .await
-        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())??;
+    Ok(WorkspaceDto {
+        root: l.root.display().to_string(),
+        solution: l.solution.map(|s| s.display().to_string()),
+        tree: l.tree,
+        startup: l.startup,
+        toolchain: describe(toolchain()),
+        roots: l.roots,
+        roots_truncated: l.roots_truncated,
+    })
+}
+
+/// Append `path` to the workspace's `.forgeignore` ("Hide from Projects view").
+#[tauri::command]
+pub fn forgeignore_add(root: String, path: String, is_dir: bool) -> Result<(), String> {
+    let root = PathBuf::from(root);
+    let rel = Path::new(&path)
+        .strip_prefix(&root)
+        .map_err(|_| "path is outside the workspace root".to_string())?
+        .to_string_lossy()
+        .into_owned();
+    forgeignore::append_pattern(&root, &rel, is_dir).map_err(|e| e.to_string())
 }
 
 fn describe(tc: &Toolchain) -> String {

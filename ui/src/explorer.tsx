@@ -12,7 +12,9 @@ import { setStartupProject, startupProject } from "./buildui";
 import { iconFor } from "./icons";
 import { Icon } from "./icon";
 import { gitLetters } from "./gitpanel";
-import { addExistingProject, openNewProject, openNuget, showContextMenu, type MenuItem } from "./projects";
+import { addExistingProject, hideFromProjects, openNewProject, openNuget, showContextMenu, type MenuItem } from "./projects";
+import { isTestProject, runTestsForProject } from "./testui";
+import { hasNodeTest, runNodeTests } from "./npm";
 
 const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
 
@@ -33,9 +35,18 @@ const solutionItems = (): MenuItem[] => [
   { label: "Add Existing Project…", run: () => void addExistingProject() },
 ];
 const projectItems = (path: string): MenuItem[] => [
+  ...(isTestProject(path) ? [{ label: "Run Tests", run: () => void runTestsForProject(path) }] : []),
   { label: "Manage NuGet Packages…", run: () => openNuget(path) },
   ...solutionItems(),
+  { label: "Hide from Projects view", run: () => void hideFromProjects(path, false) },
 ];
+/** Menu for a detected root in the Projects section (C# solution or Node package). */
+async function rootItems(r: RootInfo): Promise<MenuItem[]> {
+  const hide: MenuItem = { label: "Hide from Projects view", run: () => void hideFromProjects(r.path, r.kind === "node") };
+  if (r.kind === "dotnet") return [...solutionItems(), hide];
+  const tests: MenuItem[] = (await hasNodeTest(r.path)) ? [{ label: "Run Tests (npm test)", run: () => void runNodeTests(r.path) }] : [];
+  return [...tests, hide];
+}
 function HoverButtons(props: { items: { icon: "plus" | "package"; title: string; run: () => void }[] }) {
   return (
     <span class="row-actions">
@@ -232,7 +243,10 @@ function RootRow(props: { root: RootInfo }) {
         class="tree-row root-row"
         style={indent(0)}
         onClick={() => setOpen(!open())}
-        onContextMenu={(e) => isSln && showContextMenu(e, solutionItems())}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          void rootItems(r).then((items) => showContextMenu(e, items));
+        }}
         title={`${r.path}\n${isSln ? "C# solution" : "Node / TypeScript package"} · Click: expand · Click name: reveal in folder tree`}
       >
         <Chevron open={open()} />

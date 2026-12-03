@@ -24,7 +24,6 @@ import {
   setPanelActivator,
   setStartupProject,
   startBuild,
-  startRun,
   startupProject,
   stop,
 } from "./buildui";
@@ -41,6 +40,7 @@ import { GitPanel, initGit } from "./gitpanel";
 import { FindPanel, findTestApi, initFind, openFind } from "./findpanel";
 import { TestsPanel, initTests, runAllTests } from "./testui";
 import { NpmPanel, initNpm } from "./npm";
+import { initRunTabs, runOutputPanel, runShortcut, stopShortcut } from "./runprofiles";
 import { scriptPanel } from "./npmterm";
 import { applyTheme, editorOptions, theme } from "./theme";
 import { Icon } from "./icon";
@@ -377,6 +377,8 @@ api = createDockview(document.getElementById("dock")!, {
         return solidPanel(() => <NpmPanel workspaceRoot={() => workspace()?.root} />);
       case "npmterm":
         return scriptPanel();
+      case "runout":
+        return runOutputPanel();
       case "tests":
         return solidPanel(() => <TestsPanel workspaceKey={() => workspace()?.root} />);
       case "locals":
@@ -409,12 +411,25 @@ initProjects({
     setWorkspace(fresh);
     return fresh;
   },
+  refreshView: async () => {
+    const ws = workspace();
+    if (!ws) return;
+    const fresh = await ipc.refreshWorkspaceView(ws.tree.kind === "dir" ? ws.root : (ws.solution ?? ws.root)).catch(() => undefined);
+    if (fresh) setWorkspace(fresh);
+  },
 });
 initGit(() => workspace()?.root);
 initFind(() => workspace()?.root, () => showPanel(api, "find"));
 initTests(() => workspace()?.root, () => activeSolution() ?? undefined, () => showPanel(api, "tests"));
 setPanelActivator((id) => api.getPanel(id)?.api.setActive());
 initNpm({ openTab: (id, title, ref) => openScriptTab(id, title, ref), activate: (id) => api.getPanel(id)?.api.setActive() });
+initRunTabs({
+  open: (id, title, key) => {
+    const term = api.panels.find((p) => kindOf(p.id) === "terminal");
+    api.addPanel({ id, component: "runout", title, params: { key }, position: term ? { referencePanel: term.id, direction: "within" } : { direction: "below" } });
+  },
+  activate: (id) => api.getPanel(id)?.api.setActive(),
+});
 initDebug({
   showPanels: () => {
     showPanel(api, "callstack");
@@ -514,12 +529,10 @@ window.addEventListener(
     } else if (ctrl && e.shiftKey && key === "b" && buildTarget) {
       handled();
       void startBuild(buildTarget);
-    } else if (ctrl && e.key === "F5" && startupProject() && !running()) {
+    } else if (ctrl && e.key === "F5" && runShortcut()) {
       handled();
-      void startRun(startupProject()!);
-    } else if (e.shiftKey && e.key === "F5" && running()) {
+    } else if (e.shiftKey && e.key === "F5" && (stopShortcut() || (running() && (stop(), true)))) {
       handled();
-      stop();
     } else if (ctrl && !e.shiftKey && !e.altKey && (key === "t" || key === "," || key === "p")) {
       // Go to All (Visual Studio: Ctrl+T / Ctrl+,).
       handled();

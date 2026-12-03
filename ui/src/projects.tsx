@@ -5,6 +5,7 @@
 import { activeSolution } from "./roots";
 import { For, Show, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { render } from "solid-js/web";
+import { listen } from "@tauri-apps/api/event";
 import { open as pickPath } from "@tauri-apps/plugin-dialog";
 import { ipc, type NewProjectOptions, type NugetHit, type NugetInstalled, type TreeNode, type Workspace } from "./ipc";
 import { activateOutput, appendOutput, startupProject } from "./buildui";
@@ -15,8 +16,10 @@ interface Deps {
   workspace: () => Workspace | undefined;
   /** Reload the solution tree after the solution or project set changed. */
   reload: (created?: string) => Promise<unknown>;
+  /** Re-read the Projects view only (after `.forgeignore` changed). */
+  refreshView: () => Promise<unknown>;
 }
-let deps: Deps = { workspace: () => undefined, reload: async () => {} };
+let deps: Deps = { workspace: () => undefined, reload: async () => {}, refreshView: async () => {} };
 
 type Dlg = { kind: "new" } | { kind: "nuget"; project?: string };
 const [dlg, setDlg] = createSignal<Dlg | null>(null);
@@ -67,8 +70,28 @@ export function projectsOf(ws: Workspace | undefined): { name: string; path: str
   return out;
 }
 
+/** Append `path` to the workspace `.forgeignore` (the file watcher then refreshes the Projects view). */
+export async function hideFromProjects(path: string, isDir: boolean) {
+  const root = deps.workspace()?.root;
+  if (!root) return;
+  try {
+    await ipc.forgeignoreAdd(root, path, isDir);
+    toast("Hidden from Projects view (see .forgeignore)");
+    await deps.refreshView();
+  } catch (e) {
+    toast(`Hide failed: ${first(e)}`);
+  }
+}
+
 export function initProjects(d: Deps) {
   deps = d;
+  // `.forgeignore` edited: re-read the Projects view (no language-server restart).
+  let t: ReturnType<typeof setTimeout> | undefined;
+  void listen<{ paths: string[] }>("fs-changed", (e) => {
+    if (!e.payload.paths.some((p) => /(^|[\\/])\.forgeignore$/i.test(p))) return;
+    clearTimeout(t);
+    t = setTimeout(() => void deps.refreshView(), 150);
+  });
   const host = document.createElement("div");
   document.body.append(host);
   render(() => <Host />, host);
