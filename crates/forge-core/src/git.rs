@@ -123,6 +123,81 @@ pub fn repo_root(dir: &Path) -> Result<PathBuf, String> {
     Ok(PathBuf::from(native(out.trim())))
 }
 
+const SCAN_MAX_DEPTH: usize = 4;
+const SCAN_MAX_REPOS: usize = 50;
+const SCAN_MAX_DIRS: usize = 20_000;
+const SCAN_SKIP: &[&str] = &["node_modules", "bin", "obj", "target", "dist", "packages"];
+
+fn path_key(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let s = s.trim_end_matches('/');
+    if cfg!(windows) {
+        s.to_lowercase()
+    } else {
+        s.to_string()
+    }
+}
+
+/// Bounded filesystem scan for git repositories at or under `root` (a directory
+/// holding `.git`, as a dir or a file for worktrees/submodules). Does not
+/// descend into a repo once found, nor into hidden/build-output dirs; does not
+/// follow symlinks. Never shells out to git.
+pub fn scan_repos(root: &Path) -> Vec<PathBuf> {
+    let mut found = Vec::new();
+    let mut visited = 0usize;
+    let mut stack = vec![(root.to_path_buf(), 0usize)];
+    while let Some((dir, depth)) = stack.pop() {
+        visited += 1;
+        if visited > SCAN_MAX_DIRS || found.len() >= SCAN_MAX_REPOS {
+            break;
+        }
+        if dir.join(".git").exists() {
+            found.push(dir);
+            continue;
+        }
+        if depth >= SCAN_MAX_DEPTH {
+            continue;
+        }
+        let Ok(rd) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        let mut subs: Vec<PathBuf> = rd
+            .flatten()
+            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+            .filter(|e| {
+                let n = e.file_name().to_string_lossy().to_lowercase();
+                !n.starts_with('.') && !SCAN_SKIP.contains(&n.as_str())
+            })
+            .map(|e| e.path())
+            .collect();
+        // Reverse so the stack pops in alphabetical order.
+        subs.sort_by_key(|p| std::cmp::Reverse(path_key(p)));
+        stack.extend(subs.into_iter().map(|p| (p, depth + 1)));
+    }
+    found.sort_by_key(|p| path_key(p));
+    found
+}
+
+/// Repositories relevant to a workspace folder: the repo containing it (if any,
+/// listed first) plus nested repos found by [`scan_repos`].
+pub fn discover_repos(root: &Path) -> Vec<PathBuf> {
+    let mut out: Vec<PathBuf> = Vec::new();
+    let own = repo_root(root).ok();
+    if let Some(r) = &own {
+        out.push(r.clone());
+        if path_key(r) == path_key(root) {
+            return out; // the workspace is itself a repo root
+        }
+    }
+    for p in scan_repos(root) {
+        if !out.iter().any(|o| path_key(o) == path_key(&p)) {
+            out.push(p);
+        }
+    }
+    out.truncate(SCAN_MAX_REPOS);
+    out
+}
+
 /// Parse `status --porcelain=v2 -z --branch` output.
 pub fn parse_status(root: &Path, raw: &str) -> GitStatus {
     let mut st = GitStatus {
@@ -482,6 +557,36 @@ mod tests {
         assert_eq!(s.entries[1].index, Some('R'));
         assert_eq!(s.entries[2].path, "untracked file.txt");
         assert_eq!(s.entries[2].worktree, Some('?'));
+    }
+
+    #[test]
+    fn scan_finds_nested_repos_and_skips_noise() {
+        let d = tempfile::tempdir().unwrap();
+        let r = d.path();
+        let mk = |p: &str| std::fs::create_dir_all(r.join(p)).unwrap();
+        mk("a/.git");
+        mk("a/inner/.git"); // inside a repo: not descended
+        mk("group/b/.git");
+        mk("group/deep/x/y/z/.git"); // too deep
+        mk("node_modules/c/.git");
+        mk(".hidden/d/.git");
+        mk("target/e/.git");
+        mk("plain/sub");
+        std::fs::create_dir_all(r.join("wt")).unwrap();
+        std::fs::write(r.join("wt/.git"), "gitdir: elsewhere").unwrap(); // worktree-style file
+        let names: Vec<String> = scan_repos(r)
+            .iter()
+            .map(|p| {
+                p.strip_prefix(r)
+                    .unwrap()
+                    .display()
+                    .to_string()
+                    .replace('\\', "/")
+            })
+            .collect();
+        assert_eq!(names, ["a", "group/b", "wt"]);
+        // A folder that is itself a repo yields just itself.
+        assert_eq!(scan_repos(&r.join("a")), [r.join("a")]);
     }
 
     #[test]

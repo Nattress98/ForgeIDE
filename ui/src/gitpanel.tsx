@@ -32,8 +32,60 @@ let getRoot: () => string | undefined = () => undefined;
 let timer: ReturnType<typeof setTimeout> | undefined;
 let epoch = 0;
 
+/** Repositories under the workspace folder (own repo first); the selector shows when there are several. */
+export const [gitRepos, setGitRepos] = createSignal<string[]>([]);
+const [repoSel, setRepoSel] = createSignal<string>();
+const norm = (p: string) => p.replace(/\\/g, "/").replace(/\/+$/, "").toLowerCase();
+const repoKey = (ws: string) => `forge.gitRepo:${norm(ws)}`;
+const safe = <T,>(f: () => T): T | undefined => {
+  try {
+    return f();
+  } catch {
+    return undefined;
+  }
+};
+/** Folder name of the active repo (for the status bar), or null when there is only one / none. */
+export const gitRepoName = () => {
+  const r = repoSel();
+  return r && gitRepos().length > 1 ? (r.split(/[\\/]/).filter(Boolean).pop() ?? r) : null;
+};
+/** Root every git call uses: the selected repo, else the workspace folder (single-repo / no-repo case). */
+const gitRoot = () => {
+  const ws = getRoot();
+  const sel = repoSel();
+  return ws && sel && gitRepos().some((r) => norm(r) === norm(sel)) ? sel : ws;
+};
+
+export function selectRepo(repo: string) {
+  const ws = getRoot();
+  if (ws) safe(() => localStorage.setItem(repoKey(ws), repo));
+  setRepoSel(repo);
+  setBranches([]);
+  setStashes([]);
+  void refreshGit();
+}
+
+/** Re-scan the workspace for repos, restore the remembered one (or fall back to the first), then refresh. */
+export async function rescanRepos() {
+  const ws = getRoot();
+  if (!ws) {
+    setGitRepos([]);
+    setRepoSel(undefined);
+    return refreshGit();
+  }
+  const list = await ipc.gitDiscoverRepos(ws).catch(() => [] as string[]);
+  if (getRoot() !== ws) return; // workspace changed while scanning
+  setGitRepos(list);
+  const saved = safe(() => localStorage.getItem(repoKey(ws)));
+  const keep = repoSel();
+  const pick =
+    list.find((r) => keep && norm(r) === norm(keep)) ?? list.find((r) => saved && norm(r) === norm(saved)) ?? list[0];
+  setRepoSel(pick);
+  await refreshGit();
+}
+
 export async function refreshGit() {
-  const root = getRoot();
+  const root = gitRoot();
   const my = ++epoch;
   if (!root) return setGitStatus(EMPTY);
   try {
@@ -63,7 +115,14 @@ const scheduleRefresh = () => {
 export function initGit(root: () => string | undefined) {
   getRoot = root;
   // Refresh on workspace change even while the Git tab is hidden (Explorer letters need it).
-  createRoot(() => createEffect(() => (root(), void refreshGit())));
+  createRoot(() =>
+    createEffect(() => {
+      root();
+      setGitRepos([]);
+      setRepoSel(undefined);
+      void rescanRepos();
+    }),
+  );
   void listen("fs-changed", scheduleRefresh);
   void listen("doc-external", scheduleRefresh);
   // The watcher ignores .git, so commits/switches from the terminal (or Claude) are
@@ -74,7 +133,7 @@ export function initGit(root: () => string | undefined) {
 
 /** Run a git action, surface failures in Output + a toast, then refresh. */
 async function act(what: string, f: (root: string) => Promise<unknown>, ok?: string): Promise<boolean> {
-  const root = getRoot();
+  const root = gitRoot();
   if (!root || busy()) return false;
   setBusy(true);
   try {
@@ -92,7 +151,7 @@ async function act(what: string, f: (root: string) => Promise<unknown>, ok?: str
 }
 
 async function openDiff(e: GitEntry) {
-  const root = getRoot();
+  const root = gitRoot();
   if (!root) return;
   try {
     if (e.worktree === "D") return toast("File is deleted in the working copy");
@@ -263,6 +322,23 @@ export function GitPanel(props: { workspace: Accessor<unknown> }) {
   return (
     <div class="git-panel">
       <Show when={props.workspace()} fallback={<div class="placeholder centered">Open a folder or solution first.</div>}>
+        <Show when={gitRepos().length > 1}>
+          <div class="git-head">
+            <Icon name="folder-open" />
+            <select
+              class="git-branch"
+              title="Repository"
+              disabled={busy()}
+              value={repoSel() ?? ""}
+              onChange={(e) => selectRepo(e.currentTarget.value)}
+            >
+              <For each={gitRepos()}>{(r) => <option value={r}>{r.split(/[\\/]/).filter(Boolean).pop() ?? r}</option>}</For>
+            </select>
+            <button class="git-btn" title="Rescan for repositories" onClick={() => void rescanRepos()}>
+              <Icon name="refresh-cw" />
+            </button>
+          </div>
+        </Show>
         <Show
           when={st().state === "ready"}
           fallback={
@@ -308,7 +384,7 @@ export function GitPanel(props: { workspace: Accessor<unknown> }) {
               <Icon name="arrow-up" />
               {st().ahead}
             </button>
-            <button class="git-btn" title="Refresh" onClick={() => void refreshGit()}>
+            <button class="git-btn" title="Refresh" onClick={() => void (gitRepos().length > 1 ? rescanRepos() : refreshGit())}>
               <Icon name="refresh-cw" />
             </button>
           </div>

@@ -19,6 +19,18 @@ fn repo(root: String) -> Result<PathBuf, String> {
     git::repo_root(&PathBuf::from(root))
 }
 
+/// Repository roots for a workspace folder: its own repo plus nested ones.
+#[tauri::command]
+pub async fn git_discover_repos(root: String) -> Result<Vec<String>, String> {
+    blocking(move || {
+        Ok(git::discover_repos(&PathBuf::from(root))
+            .into_iter()
+            .map(|p| p.display().to_string())
+            .collect())
+    })
+    .await
+}
+
 #[tauri::command]
 pub async fn git_status(root: String) -> Result<GitStatus, String> {
     blocking(move || Ok(git::status(&PathBuf::from(root)))).await

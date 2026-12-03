@@ -351,7 +351,7 @@ document.body.append(overlayHost);
 render(() => <LoadingOverlay message={loading} />, overlayHost);
 render(() => <LspConsentBar />, document.getElementById("infobar")!);
 render(() => <ActivityBar active={activePanel} actions={actions} />, document.getElementById("activity")!);
-render(() => <StatusBar workspace={workspace} />, document.getElementById("statusbar")!);
+render(() => <StatusBar workspace={workspace} onRepo={() => actions.showPanel("git")} />, document.getElementById("statusbar")!);
 
 api = createDockview(document.getElementById("dock")!, {
   theme: { name: "forge", className: "forge-dock" },

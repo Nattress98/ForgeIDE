@@ -64,6 +64,10 @@ pub struct RunProfiles {
     /// Last selected dropdown entry (`profile:<id>` or `single:<key>`).
     #[serde(default)]
     pub last_selected: Option<String>,
+    /// Launch profile for a selected single .NET project (`None`: the first
+    /// `Project` launch profile, if any).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_launch_profile: Option<String>,
     /// The profiles.
     #[serde(default)]
     pub profiles: Vec<RunProfile>,
@@ -74,6 +78,7 @@ impl Default for RunProfiles {
         RunProfiles {
             version: 1,
             last_selected: None,
+            last_launch_profile: None,
             profiles: Vec::new(),
         }
     }
@@ -175,6 +180,7 @@ mod tests {
         RunProfiles {
             version: 1,
             last_selected: Some("profile:p1".into()),
+            last_launch_profile: None,
             profiles: vec![RunProfile {
                 id: "p1".into(),
                 name: "API + Web".into(),
@@ -209,6 +215,25 @@ mod tests {
         assert!(raw.contains("\"project\": \"Api/Api.csproj\""), "{raw}");
         assert!(raw.contains("\"lastSelected\": \"profile:p1\""));
         assert_eq!(load(d.path()).unwrap(), p);
+    }
+
+    #[test]
+    fn launch_profile_selection_is_optional_and_round_trips() {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join(FORGE_DIR)).unwrap();
+        std::fs::write(
+            profiles_path(d.path()),
+            r#"{"version":1,"lastSelected":"single:dotnet:a"}"#,
+        )
+        .unwrap();
+        let mut p = load(d.path()).unwrap();
+        assert_eq!(p.last_launch_profile, None);
+        p.last_launch_profile = Some("https".into());
+        save(d.path(), &p).unwrap();
+        assert_eq!(
+            load(d.path()).unwrap().last_launch_profile.as_deref(),
+            Some("https")
+        );
     }
 
     #[test]

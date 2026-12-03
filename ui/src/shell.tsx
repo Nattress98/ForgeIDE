@@ -24,6 +24,7 @@ import { toggleTheme } from "./theme";
 import { lspConsent, lspStatus, setLspStatus, tsConsent, tsStatus } from "./lsp";
 import { Icon, type IconName } from "./icon";
 import { runAllTests } from "./testui";
+import { gitRepoName, gitStatus } from "./gitpanel";
 
 const base = (p: string | null | undefined) => (p ? (p.split(/[\\/]/).pop() ?? p) : "");
 const stem = (p: string | null | undefined) => base(p).replace(/\.(sln|slnx|csproj|vbproj|fsproj)$/i, "");
@@ -230,7 +231,7 @@ export function ActivityBar(props: { active: Accessor<string | undefined>; actio
 
 const LANG: Record<string, string> = { csharp: "C#", xml: "XML", plaintext: "Plain Text", json: "JSON" };
 
-export function StatusBar(props: { workspace: Accessor<Workspace | undefined> }) {
+export function StatusBar(props: { workspace: Accessor<Workspace | undefined>; onRepo?: () => void }) {
   const crumbs = () => {
     const a = activeInfo();
     const ws = props.workspace();
@@ -262,6 +263,12 @@ export function StatusBar(props: { workspace: Accessor<Workspace | undefined> })
         <Show when={debugLabel()}>
           <span class={`status-item debug-status ${debugState()}`}>
             <Icon name="bug" /> {debugLabel()}
+          </span>
+        </Show>
+        <Show when={gitRepoName()}>
+          <span class="status-item" style={{ cursor: "pointer" }} title="Active Git repository (click to change)" onClick={() => props.onRepo?.()}>
+            <Icon name="git-branch" /> {gitRepoName()}
+            {gitStatus().branch ? ` (${gitStatus().branch})` : ""}
           </span>
         </Show>
         <LspStatusItem />

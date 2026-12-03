@@ -117,6 +117,7 @@ export const ipc = {
   docDiskText: (id: number) => invoke<string>("doc_disk_text", { id }),
   docAcceptDisk: (id: number) => invoke<{ version: number; edits: EditDto[] }>("doc_accept_disk", { id }),
   docKeepLocal: (id: number) => invoke<void>("doc_keep_local", { id }),
+  gitDiscoverRepos: (root: string) => invoke<string[]>("git_discover_repos", { root }),
   gitStatus: (root: string) => invoke<GitStatus>("git_status", { root }),
   gitShowHead: (root: string, path: string) => invoke<string>("git_show_head", { root, path }),
   gitStage: (root: string, paths: string[]) => invoke<void>("git_stage", { root, paths }),

@@ -25,11 +25,14 @@ export interface RunProfile {
 interface Stored {
   version: number;
   lastSelected: string | null;
+  /** Launch profile for a selected single .NET project. */
+  lastLaunchProfile?: string | null;
   profiles: RunProfile[];
 }
 interface DotnetOption {
   path: string;
   name: string;
+  /** Launch profiles `dotnet run` can use (commandName "Project"); the first is the default. */
   launchProfiles: string[];
 }
 interface Options {
@@ -197,18 +200,28 @@ export function runOutputPanel(): IContentRenderer {
 
 const [profiles, setProfiles] = createSignal<RunProfile[]>([]);
 const [selected, setSelected] = createSignal<string | null>(null);
+const [launchSel, setLaunchSel] = createSignal<string | null>(null);
 const [options, setOptions] = createSignal<Options>({ dotnet: [], node: [] });
 let rootPath: string | undefined;
 
 const persist = () => {
   if (!rootPath) return;
-  const stored: Stored = { version: 1, lastSelected: selected(), profiles: profiles() };
+  const stored: Stored = { version: 1, lastSelected: selected(), lastLaunchProfile: launchSel(), profiles: profiles() };
   void invoke("run_profiles_save", { root: rootPath, profiles: stored }).catch((e) => console.warn("run profiles not saved:", e));
 };
 
+/** Launch profile a single .NET project runs with: the chosen one if still valid, else the first. */
+const effectiveLaunch = (p: DotnetOption, key: string) => {
+  const chosen = selected() === key ? launchSel() : null;
+  return chosen && p.launchProfiles.includes(chosen) ? chosen : (p.launchProfiles[0] ?? null);
+};
+
 const singles = createMemo(() => [
-  ...options().dotnet.map((p): { key: string; entry: RunEntry } => ({ key: `single:dotnet:${p.path}`, entry: { kind: "dotnet", project: p.path } })),
-  ...options().node.map((n): { key: string; entry: RunEntry } => ({ key: `single:node:${scriptKey(n)}`, entry: { kind: "node", ...n } })),
+  ...options().dotnet.map((p): { key: string; entry: RunEntry; launch: string[] } => {
+    const key = `single:dotnet:${p.path}`;
+    return { key, launch: p.launchProfiles, entry: { kind: "dotnet", project: p.path, launchProfile: effectiveLaunch(p, key) } };
+  }),
+  ...options().node.map((n): { key: string; entry: RunEntry; launch: string[] } => ({ key: `single:node:${scriptKey(n)}`, launch: [], entry: { kind: "node", ...n } })),
 ]);
 
 /** Entries the current selection starts. */
@@ -224,7 +237,7 @@ const selectionLabel = () => {
   const s = selected();
   if (s?.startsWith("profile:")) return profiles().find((p) => p.id === s.slice(8))?.name ?? "Run";
   const one = singles().find((x) => x.key === s);
-  return one ? entryName(one.entry) : startupProject() ? "Startup project" : "Select…";
+  return one ? entryName(one.entry) + (one.launch.length > 1 && one.entry.kind === "dotnet" && one.entry.launchProfile ? ` › ${one.entry.launchProfile}` : "") : startupProject() ? "Startup project" : "Select…";
 };
 
 const entryLive = (e: RunEntry) => (e.kind === "dotnet" ? isLive(logs()[entryKey(e)]) : isScriptLive(scriptKey(e)));
@@ -282,8 +295,8 @@ async function loadOptions(ws: Workspace | undefined) {
   ]);
   const dotnet = await Promise.all(
     runnable.map(async (path) => {
-      const lp = await invoke<{ name: string }[]>("launch_profiles", { project: path }).catch(() => []);
-      return { path, name: stem(path), launchProfiles: lp.map((x) => x.name) };
+      const lp = await invoke<{ name: string; commandName?: string | null }[]>("launch_profiles", { project: path }).catch(() => []);
+      return { path, name: stem(path), launchProfiles: lp.filter((x) => x.commandName === "Project").map((x) => x.name) };
     }),
   );
   const node = pkgs.flatMap((p) => p.scripts.filter((s) => START_SCRIPT.test(s.name)).map((s) => ({ dir: p.dir, manager: p.manager, script: s.name, pkg: p.name })));
@@ -304,24 +317,31 @@ export function RunControl(props: { workspace: () => Workspace | undefined }) {
       rootPath = r;
       setProfiles([]);
       setSelected(null);
+      setLaunchSel(null);
       if (!r) return;
       void invoke<Stored>("run_profiles_load", { root: r })
         .then((s) => {
           if (rootPath !== r) return;
           setProfiles(s.profiles);
           setSelected(s.lastSelected);
+          setLaunchSel(s.lastLaunchProfile ?? null);
         })
         .catch((e) => console.warn("run profiles:", e));
     }),
   );
   createEffect(on([root, projectKey], () => void loadOptions(props.workspace())));
 
-  const pick = (key: string) => {
+  const pick = (key: string, launch: string | null = null) => {
     setSelected(key);
+    setLaunchSel(launch);
     setMenu(false);
     persist();
   };
-  const mark = (key: string) => <span class="menu-check">{selected() === key ? "✓" : ""}</span>;
+  const mark = (key: string, launch?: string) => {
+    const e = singles().find((x) => x.key === key)?.entry;
+    const on = selected() === key && (launch === undefined || (e?.kind === "dotnet" && e.launchProfile === launch));
+    return <span class="menu-check">{on ? "✓" : ""}</span>;
+  };
 
   return (
     <span class="run-control" style={{ position: "relative", display: "inline-flex", "align-items": "center" }}>
@@ -354,10 +374,24 @@ export function RunControl(props: { workspace: () => Workspace | undefined }) {
           <div class="menu-label">Projects</div>
           <For each={singles()} fallback={<div class="menu-item disabled">(no runnable projects)</div>}>
             {(s) => (
-              <div class="menu-item" onClick={() => pick(s.key)}>
-                {mark(s.key)} {entryName(s.entry)}
-                <span class="menu-hint">{s.entry.kind === "node" ? "npm" : ".NET"}</span>
-              </div>
+              <Show
+                when={s.launch.length > 0}
+                fallback={
+                  <div class="menu-item" onClick={() => pick(s.key)}>
+                    {mark(s.key)} {entryName(s.entry)}
+                    <span class="menu-hint">{s.entry.kind === "node" ? "npm" : ".NET"}</span>
+                  </div>
+                }
+              >
+                <For each={s.launch}>
+                  {(lp) => (
+                    <div class="menu-item" title={`Run ${entryName(s.entry)} with launch profile “${lp}”`} onClick={() => pick(s.key, lp)}>
+                      {mark(s.key, lp)} {entryName(s.entry)} › {lp}
+                      <span class="menu-hint">.NET</span>
+                    </div>
+                  )}
+                </For>
+              </Show>
             )}
           </For>
           <div class="menu-sep" />

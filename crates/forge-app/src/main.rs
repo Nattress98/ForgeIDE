@@ -121,6 +121,7 @@ fn main() {
             window::set_titlebar,
             find::find_in_files,
             find::replace_in_files,
+            git::git_discover_repos,
             git::git_status,
             git::git_show_head,
             git::git_stage,
