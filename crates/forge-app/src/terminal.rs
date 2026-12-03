@@ -296,6 +296,42 @@ pub struct HeadroomStatsDto {
     savings_usd: Option<f64>,
 }
 
+/// Open the running proxy's dashboard: prefer `headroom dashboard` (it detects
+/// the live proxy and serves/opens the page); fall back to the URL directly.
+#[tauri::command]
+pub fn headroom_open_dashboard(port: u16) -> Result<(), String> {
+    if let Some(exe) = forge_core::claude::find_headroom() {
+        let mut c = std::process::Command::new(exe);
+        c.arg("dashboard")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        if forge_core::no_window(&mut c).spawn().is_ok() {
+            return Ok(());
+        }
+    }
+    let url = format!("http://127.0.0.1:{port}/dashboard");
+    #[cfg(windows)]
+    let mut cmd = {
+        let mut c = std::process::Command::new("rundll32");
+        c.args(["url.dll,FileProtocolHandler", &url]);
+        c
+    };
+    #[cfg(target_os = "macos")]
+    let mut cmd = {
+        let mut c = std::process::Command::new("open");
+        c.arg(&url);
+        c
+    };
+    #[cfg(all(unix, not(target_os = "macos")))]
+    let mut cmd = {
+        let mut c = std::process::Command::new("xdg-open");
+        c.arg(&url);
+        c
+    };
+    cmd.spawn().map(|_| ()).map_err(|e| e.to_string())
+}
+
 /// Savings from the running proxy's `/stats`; `None` while it is not up.
 #[tauri::command]
 pub async fn headroom_stats(port: u16) -> Option<HeadroomStatsDto> {

@@ -1,4 +1,5 @@
 // App chrome: top bar, activity bar, status bar.
+import { invoke } from "@tauri-apps/api/core";
 import { activeSolution, chooseSolution } from "./roots";
 import { dotnetRoots } from "./rootsutil";
 import { For, Show, createSignal, type Accessor } from "solid-js";
@@ -266,7 +267,12 @@ export function StatusBar(props: { workspace: Accessor<Workspace | undefined> })
         <LspStatusItem />
         <TsStatusItem />
         <Show when={headroomPort() !== null}>
-          <span class="status-item" title={headroomTitle()}>
+          <span
+            class="status-item"
+            style={{ cursor: "pointer" }}
+            title={`${headroomTitle()}\nClick to open the Headroom dashboard`}
+            onClick={() => void invoke("headroom_open_dashboard", { port: headroomPort() }).catch(() => {})}
+          >
             {headroomLabel()}
           </span>
         </Show>

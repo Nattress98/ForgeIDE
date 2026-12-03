@@ -137,6 +137,7 @@ async function compare(doc: OpenDoc) {
     id,
     position: editorPosition(),
     component: "diff",
+    tabComponent: "diff",
     title: `${doc.name} (disk ↔ yours)`,
     params: { docId: doc.id, disk },
   });
@@ -151,6 +152,7 @@ export async function openGitDiff(path: string, head: string) {
     id,
     position: editorPosition(),
     component: "diff",
+    tabComponent: "diff",
     title: `${doc.name} (HEAD ↔ working)`,
     params: { docId: doc.id, disk: head },
   });
@@ -269,7 +271,7 @@ function diffPanel(): IContentRenderer {
 }
 
 /** Tab with a close button that asks before discarding unsaved changes. */
-function documentTab(): ITabRenderer {
+function documentTab(checkDirty = true): ITabRenderer {
   const element = document.createElement("div");
   element.className = "doc-tab";
   let icon: HTMLElement = document.createElement("span");
@@ -296,7 +298,7 @@ function documentTab(): ITabRenderer {
       setTitle(api.title ?? "");
       api.onDidTitleChange((e) => setTitle(e.title));
       const tryClose = async () => {
-        const doc = docs.get(docId);
+        const doc = checkDirty ? docs.get(docId) : undefined;
         if (doc?.dirty) {
           const discard = await ask(`${doc.name} has unsaved changes. Close and discard them?`, {
             title: "Forge",
@@ -391,7 +393,7 @@ export async function closeAllDocuments(): Promise<boolean> {
 }
 
 export const documentComponents = { document: documentPanel, diff: diffPanel };
-export const documentTabs = { document: documentTab };
+export const documentTabs = { document: () => documentTab(), diff: () => documentTab(false) };
 
 export function initDocuments(api: DockviewApi) {
   dock = api;

@@ -88,6 +88,7 @@ fn main() {
             terminal::claude_open,
             terminal::headroom_status,
             terminal::headroom_stats,
+            terminal::headroom_open_dashboard,
             terminal::term_write,
             terminal::term_resize,
             terminal::term_detach,
