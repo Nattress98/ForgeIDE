@@ -49,7 +49,9 @@ pub fn discover(folder: &Path) -> Vec<Candidate> {
             let path = entry.path();
             if ft.is_dir() {
                 let name = entry.file_name().to_string_lossy().into_owned();
-                if !name.starts_with('.') && !SKIPPED_DIRS.iter().any(|s| name.eq_ignore_ascii_case(s)) {
+                if !name.starts_with('.')
+                    && !SKIPPED_DIRS.iter().any(|s| name.eq_ignore_ascii_case(s))
+                {
                     pending.push(path);
                 }
             } else if ft.is_file()

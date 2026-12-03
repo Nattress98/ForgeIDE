@@ -21,7 +21,9 @@ const SKIP_DIRS: [&str; 9] = [
 ];
 
 /// Scripts shown first, in this order.
-const PRIORITY: [&str; 8] = ["dev", "start", "serve", "build", "test", "lint", "preview", "watch"];
+const PRIORITY: [&str; 8] = [
+    "dev", "start", "serve", "build", "test", "lint", "preview", "watch",
+];
 
 /// A JavaScript package manager.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -268,7 +270,12 @@ fn load(dir: &Path, pkg: &Value, is_root: bool, is_workspace_root: bool) -> Pack
                 .collect()
         })
         .unwrap_or_default();
-    let rank = |n: &str| PRIORITY.iter().position(|p| *p == n).unwrap_or(PRIORITY.len());
+    let rank = |n: &str| {
+        PRIORITY
+            .iter()
+            .position(|p| *p == n)
+            .unwrap_or(PRIORITY.len())
+    };
     scripts.sort_by(|a, b| rank(&a.name).cmp(&rank(&b.name)).then(a.name.cmp(&b.name)));
     let has_dep = |n: &str| {
         ["dependencies", "devDependencies"]
@@ -429,7 +436,10 @@ mod tests {
         assert_eq!(detect_manager(y.path()), PackageManager::Yarn);
 
         let f = tempfile::tempdir().unwrap();
-        write(&f.path().join("package.json"), "{\"packageManager\":\"pnpm@9.1.0\"}");
+        write(
+            &f.path().join("package.json"),
+            "{\"packageManager\":\"pnpm@9.1.0\"}",
+        );
         assert_eq!(detect_manager(f.path()), PackageManager::Pnpm);
         let n = tempfile::tempdir().unwrap();
         assert_eq!(detect_manager(n.path()), PackageManager::Npm);
@@ -453,7 +463,10 @@ mod tests {
     fn no_root_package_finds_nested() {
         let t = tempfile::tempdir().unwrap();
         let r = t.path();
-        write(&r.join("web/package.json"), "{\"name\":\"web\",\"scripts\":{\"dev\":\"vite\"}}");
+        write(
+            &r.join("web/package.json"),
+            "{\"name\":\"web\",\"scripts\":{\"dev\":\"vite\"}}",
+        );
         write(&r.join("node_modules/q/package.json"), "{}");
         let pk = discover(r);
         assert_eq!(pk.len(), 1);

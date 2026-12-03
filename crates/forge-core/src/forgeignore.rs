@@ -48,15 +48,25 @@ impl ForgeIgnore {
             if !anchored {
                 segs.push("**".into());
             }
-            segs.extend(body.split('/').filter(|s| !s.is_empty()).map(|s| s.to_lowercase()));
-            rules.push(Rule { negate, dir_only, segs });
+            segs.extend(
+                body.split('/')
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_lowercase()),
+            );
+            rules.push(Rule {
+                negate,
+                dir_only,
+                segs,
+            });
         }
         ForgeIgnore { rules }
     }
 
     /// Load `<root>/.forgeignore`; missing or unreadable yields an empty set.
     pub fn load(root: &Path) -> Self {
-        std::fs::read_to_string(root.join(FILE_NAME)).map(|t| Self::parse(&t)).unwrap_or_default()
+        std::fs::read_to_string(root.join(FILE_NAME))
+            .map(|t| Self::parse(&t))
+            .unwrap_or_default()
     }
 
     pub fn is_empty(&self) -> bool {
@@ -70,7 +80,10 @@ impl ForgeIgnore {
             return false;
         }
         let rel = rel.replace('\\', "/").to_lowercase();
-        let parts: Vec<&str> = rel.split('/').filter(|s| !s.is_empty() && *s != ".").collect();
+        let parts: Vec<&str> = rel
+            .split('/')
+            .filter(|s| !s.is_empty() && *s != ".")
+            .collect();
         for i in 1..=parts.len() {
             let last = i == parts.len();
             if self.matches(&parts[..i], !last || is_dir) {
@@ -155,7 +168,10 @@ pub fn append_pattern(root: &Path, rel: &str, is_dir: bool) -> std::io::Result<(
     if existing.lines().any(|l| l.trim() == pat) {
         return Ok(());
     }
-    let mut f = std::fs::OpenOptions::new().create(true).append(true).open(&file)?;
+    let mut f = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(&file)?;
     if !existing.is_empty() && !existing.ends_with('\n') {
         writeln!(f)?;
     }
@@ -220,6 +236,10 @@ mod tests {
         let t = std::fs::read_to_string(d.path().join(FILE_NAME)).unwrap();
         assert_eq!(t, "/src/Old/\n");
         let f = ForgeIgnore::load(d.path());
-        assert!(f.is_path_ignored(d.path(), &d.path().join("src").join("Old").join("a.csproj"), false));
+        assert!(f.is_path_ignored(
+            d.path(),
+            &d.path().join("src").join("Old").join("a.csproj"),
+            false
+        ));
     }
 }

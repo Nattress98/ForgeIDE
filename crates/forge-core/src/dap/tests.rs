@@ -405,11 +405,7 @@ fn typed_helpers_parse() {
 /// A scripted adapter: answers the standard start sequence and, once the
 /// start request has been answered, runs `after`; then keeps serving until
 /// the client goes away. Returns the commands it saw.
-fn scripted(
-    mut a: Adapter,
-    after: impl FnOnce(&mut Adapter),
-    seen: Arc<Mutex<Vec<String>>>,
-) {
+fn scripted(mut a: Adapter, after: impl FnOnce(&mut Adapter), seen: Arc<Mutex<Vec<String>>>) {
     let mut start_req: Option<Value> = None;
     let mut after = Some(after);
     while let Some(req) = a.recv() {
@@ -447,8 +443,10 @@ fn scripted(
 #[test]
 fn start_debugging_reverse_request_becomes_an_event() {
     let (_c, rx, h) = fake(|mut a| {
-        a.send(json!({"type":"request","command":"startDebugging","arguments":{
-            "request":"attach","configuration":{"__pendingTargetId":"t1","type":"pwa-node"}}}));
+        a.send(
+            json!({"type":"request","command":"startDebugging","arguments":{
+            "request":"attach","configuration":{"__pendingTargetId":"t1","type":"pwa-node"}}}),
+        );
         // The client must have acknowledged it with a success response.
         let resp = a.recv().unwrap();
         assert_eq!(resp["type"], "response");
@@ -506,9 +504,7 @@ fn hub_opens_child_session_and_routes_to_the_stopped_one() {
     let _ = attach_cfg;
     let opts = HubOptions {
         connect,
-        breakpoints: Arc::new(|| {
-            vec![(PathBuf::from("/p/a.js"), vec![SourceBreakpoint::at(3)])]
-        }),
+        breakpoints: Arc::new(|| vec![(PathBuf::from("/p/a.js"), vec![SourceBreakpoint::at(3)])]),
         client_id: "forge".into(),
         adapter_id: "pwa-node".into(),
         exception_filters: vec![],
@@ -524,7 +520,11 @@ fn hub_opens_child_session_and_routes_to_the_stopped_one() {
             break;
         }
     }
-    assert_eq!(stopped_in, Some(1), "stopped must come from the child session");
+    assert_eq!(
+        stopped_in,
+        Some(1),
+        "stopped must come from the child session"
+    );
     assert_eq!(hub.session_count(), 2);
     assert_eq!(calls.load(Ordering::SeqCst), 2);
     // The child ran the whole start sequence, including breakpoints before
@@ -533,15 +533,27 @@ fn hub_opens_child_session_and_routes_to_the_stopped_one() {
     let pos = |c: &str| child.iter().position(|x| x == c).unwrap_or(usize::MAX);
     assert_eq!(child[0], "initialize");
     assert_eq!(child[1], "attach");
-    assert!(pos("setBreakpoints") < pos("configurationDone"), "{child:?}");
+    assert!(
+        pos("setBreakpoints") < pos("configurationDone"),
+        "{child:?}"
+    );
     // Thread-level requests now target the child, breakpoints reach both.
     let before = lock(&root_seen).len();
     let bps = hub
         .set_breakpoints("/p/b.js", &[SourceBreakpoint::at(9)])
         .unwrap();
     assert_eq!(bps.len(), 1);
-    assert!(lock(&root_seen).len() > before, "root got setBreakpoints too");
-    assert!(lock(&child_seen).iter().filter(|c| *c == "setBreakpoints").count() >= 2);
+    assert!(
+        lock(&root_seen).len() > before,
+        "root got setBreakpoints too"
+    );
+    assert!(
+        lock(&child_seen)
+            .iter()
+            .filter(|c| *c == "setBreakpoints")
+            .count()
+            >= 2
+    );
     assert!(!Arc::ptr_eq(&hub.current(), &hub.sessions()[ROOT]));
     hub.kill();
 }

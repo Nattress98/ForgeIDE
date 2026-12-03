@@ -259,7 +259,12 @@ fn start_session(
         exception_filters: vec![],
         keepalive: vec![],
     };
-    run_hub(app, opts, SessionStart::Launch(launch.to_launch_arguments()), ch)
+    run_hub(
+        app,
+        opts,
+        SessionStart::Launch(launch.to_launch_arguments()),
+        ch,
+    )
 }
 
 /// Current breakpoints, read each time a (child) session starts.
@@ -286,7 +291,14 @@ fn run_hub(
 ) -> Result<(), String> {
     let state = app.state::<DebugState>();
     let (hub, rx) = Hub::start(opts, start).map_err(|e| {
-        let tail = e.stderr.iter().rev().take(5).rev().cloned().collect::<Vec<_>>();
+        let tail = e
+            .stderr
+            .iter()
+            .rev()
+            .take(5)
+            .rev()
+            .cloned()
+            .collect::<Vec<_>>();
         format!("debugger start failed: {} {}", e.error, tail.join(" | "))
     })?;
     if state.stop_requested.load(Ordering::SeqCst) {
@@ -306,7 +318,11 @@ fn run_hub(
 
 /// What to debug in a Node / web project (from the NPM Scripts panel).
 #[derive(Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum NodeTarget {
     /// `<pm> run <script>` in `dir`.
     Npm {
@@ -419,7 +435,10 @@ fn start_node_session(
         None if consent => {
             say(
                 "installing",
-                &format!("Downloading vscode-js-debug {} (first use)", jsdebug::VERSION),
+                &format!(
+                    "Downloading vscode-js-debug {} (first use)",
+                    jsdebug::VERSION
+                ),
             );
             jsdebug::install(&tool_dir)?
         }
@@ -617,7 +636,8 @@ fn thread_of(s: &Session) -> Result<i64, String> {
     if t != 0 {
         return Ok(t);
     }
-    s.hub.current()
+    s.hub
+        .current()
         .threads()
         .map_err(|e| e.to_string())?
         .first()
@@ -628,7 +648,8 @@ fn thread_of(s: &Session) -> Result<i64, String> {
 #[tauri::command]
 pub async fn debug_continue(state: State<'_, DebugState>) -> Result<(), String> {
     let s = state.session()?;
-    s.hub.current()
+    s.hub
+        .current()
         .continue_(thread_of(&s)?)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -637,7 +658,8 @@ pub async fn debug_continue(state: State<'_, DebugState>) -> Result<(), String> 
 #[tauri::command]
 pub async fn debug_next(state: State<'_, DebugState>) -> Result<(), String> {
     let s = state.session()?;
-    s.hub.current()
+    s.hub
+        .current()
         .next(thread_of(&s)?)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -646,7 +668,8 @@ pub async fn debug_next(state: State<'_, DebugState>) -> Result<(), String> {
 #[tauri::command]
 pub async fn debug_step_in(state: State<'_, DebugState>) -> Result<(), String> {
     let s = state.session()?;
-    s.hub.current()
+    s.hub
+        .current()
         .step_in(thread_of(&s)?)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -655,7 +678,8 @@ pub async fn debug_step_in(state: State<'_, DebugState>) -> Result<(), String> {
 #[tauri::command]
 pub async fn debug_step_out(state: State<'_, DebugState>) -> Result<(), String> {
     let s = state.session()?;
-    s.hub.current()
+    s.hub
+        .current()
         .step_out(thread_of(&s)?)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -664,7 +688,8 @@ pub async fn debug_step_out(state: State<'_, DebugState>) -> Result<(), String> 
 #[tauri::command]
 pub async fn debug_pause(state: State<'_, DebugState>) -> Result<(), String> {
     let s = state.session()?;
-    s.hub.current()
+    s.hub
+        .current()
         .pause(thread_of(&s)?)
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -680,7 +705,6 @@ pub async fn debug_stop(state: State<'_, DebugState>) -> Result<(), String> {
     }
     let live = state.session.lock().expect("debug session").clone();
     if let Some(s) = live {
-        
         // The pump sends `terminated` once the connection closes.
         s.hub.stop();
     }
@@ -697,7 +721,11 @@ pub async fn debug_stack(
         Some(t) => t,
         None => thread_of(&s)?,
     };
-    let st = s.hub.current().stack_trace(t, 0, 50).map_err(|e| e.to_string())?;
+    let st = s
+        .hub
+        .current()
+        .stack_trace(t, 0, 50)
+        .map_err(|e| e.to_string())?;
     Ok(st
         .frames
         .into_iter()
@@ -717,7 +745,8 @@ pub async fn debug_scopes(
     frame: i64,
 ) -> Result<Vec<ScopeDto>, String> {
     let s = state.session()?;
-    Ok(s.hub.current()
+    Ok(s.hub
+        .current()
         .scopes(frame)
         .map_err(|e| e.to_string())?
         .into_iter()
@@ -735,7 +764,8 @@ pub async fn debug_variables(
     reference: i64,
 ) -> Result<Vec<VariableDto>, String> {
     let s = state.session()?;
-    Ok(s.hub.current()
+    Ok(s.hub
+        .current()
         .variables(reference)
         .map_err(|e| e.to_string())?
         .into_iter()

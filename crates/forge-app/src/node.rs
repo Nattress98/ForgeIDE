@@ -110,5 +110,12 @@ pub fn term_open_script(
             manager.name()
         ));
     }
-    attach_session(&state, script_profile(manager, &script), &PathBuf::from(dir), cols, rows, on_data)
+    attach_session(
+        &state,
+        script_profile(manager, &script),
+        &PathBuf::from(dir),
+        cols,
+        rows,
+        on_data,
+    )
 }

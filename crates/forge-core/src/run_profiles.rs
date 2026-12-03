@@ -16,7 +16,11 @@ pub const FILE_NAME: &str = "run-profiles.json";
 
 /// One thing a profile starts.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum RunEntry {
     /// A .NET project run with `dotnet run`.
     Dotnet {
@@ -101,7 +105,11 @@ fn from_stored(root: &Path, p: &str) -> String {
 }
 
 fn map_paths(root: &Path, profiles: &mut RunProfiles, f: fn(&Path, &str) -> String) {
-    for e in profiles.profiles.iter_mut().flat_map(|p| p.entries.iter_mut()) {
+    for e in profiles
+        .profiles
+        .iter_mut()
+        .flat_map(|p| p.entries.iter_mut())
+    {
         match e {
             RunEntry::Dotnet { project, .. } => *project = f(root, project),
             RunEntry::Node { dir, .. } => *dir = f(root, dir),
@@ -134,7 +142,8 @@ pub fn save(root: &Path, profiles: &RunProfiles) -> Result<(), String> {
     std::fs::create_dir_all(dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
     let json = serde_json::to_string_pretty(&stored).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
-    std::fs::write(&tmp, json + "\n").map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
+    std::fs::write(&tmp, json + "\n")
+        .map_err(|e| format!("could not write {}: {e}", tmp.display()))?;
     std::fs::rename(&tmp, &path).map_err(|e| format!("could not write {}: {e}", path.display()))
 }
 

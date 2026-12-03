@@ -73,7 +73,9 @@ fn breakpoint_in_node_script_via_js_debug() {
     let top = &stack.frames[0];
     assert_eq!(top.line, 2, "stopped at the breakpoint line");
     assert!(
-        top.source_path.as_deref().is_some_and(|p| p.ends_with("app.js")),
+        top.source_path
+            .as_deref()
+            .is_some_and(|p| p.ends_with("app.js")),
         "{:?}",
         top.source_path
     );
@@ -88,7 +90,9 @@ fn breakpoint_in_node_script_via_js_debug() {
     assert_eq!(val("a").as_deref(), Some("1"), "{locals:?}");
     assert_eq!(val("b").as_deref(), Some("2"), "{locals:?}");
     assert_eq!(
-        cur.evaluate("a + b", Some(top.id), "watch").expect("evaluate").result,
+        cur.evaluate("a + b", Some(top.id), "watch")
+            .expect("evaluate")
+            .result,
         "3"
     );
 
@@ -104,6 +108,9 @@ fn breakpoint_in_node_script_via_js_debug() {
             _ => {}
         }
     }
-    assert!(finished, "the program should run to completion; output: {output}");
+    assert!(
+        finished,
+        "the program should run to completion; output: {output}"
+    );
     hub.stop();
 }

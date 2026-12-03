@@ -77,14 +77,22 @@ fn xunit_project_pass_and_fail() {
         return;
     }
     assert_eq!(out.results.len(), 2, "{:?}", out.results);
-    let by = |n: &str| out.results.iter().find(|r| r.fully_qualified_name.ends_with(&format!(".{n}"))).unwrap();
+    let by = |n: &str| {
+        out.results
+            .iter()
+            .find(|r| r.fully_qualified_name.ends_with(&format!(".{n}")))
+            .unwrap()
+    };
     assert_eq!(by("Passes").outcome, TestOutcome::Passed);
     let fail = by("Fails");
     assert_eq!(fail.outcome, TestOutcome::Failed);
     assert_eq!(fail.fully_qualified_name, "Sample.Tests.MathTests.Fails");
     assert!(fail.message.is_some());
     assert!(
-        fail.stack_trace.as_deref().unwrap_or("").contains("MathTests.cs:line"),
+        fail.stack_trace
+            .as_deref()
+            .unwrap_or("")
+            .contains("MathTests.cs:line"),
         "{:?}",
         fail.stack_trace
     );

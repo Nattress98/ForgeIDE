@@ -6,8 +6,12 @@ use std::path::PathBuf;
 use forge_core::git::{self, GitStatus};
 use serde::Serialize;
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Resolve the repository root of a workspace folder.
@@ -78,7 +82,10 @@ pub struct Branches {
 
 #[tauri::command]
 pub async fn git_branches(root: String) -> Result<Branches, String> {
-    blocking(move || git::branches(&repo(root)?).map(|(names, current)| Branches { names, current })).await
+    blocking(move || {
+        git::branches(&repo(root)?).map(|(names, current)| Branches { names, current })
+    })
+    .await
 }
 
 #[tauri::command]

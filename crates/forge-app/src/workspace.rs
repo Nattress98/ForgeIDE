@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use forge_core::discovery::{CandidateKind, discover};
 use forge_core::forgeignore::{self, ForgeIgnore};
 use forge_core::fssync::normalize_path;
-use forge_core::roots::{RootKind, detect_roots};
 use forge_core::project::{Os, Tier, read_project_static, support_tier};
+use forge_core::roots::{RootKind, detect_roots};
 use forge_core::solution::{Solution, SolutionNode};
 use forge_core::toolchain::{self, DotnetStatus, Toolchain};
 use serde::Serialize;
@@ -246,7 +246,8 @@ fn prune_ignored(n: &mut TreeNode, root: &Path, ig: &ForgeIgnore) {
             c.name.clear(); // marker, removed below
         }
     }
-    n.children.retain(|c| !(c.kind == "folder" && c.name.is_empty()));
+    n.children
+        .retain(|c| !(c.kind == "folder" && c.name.is_empty()));
 }
 
 /// First existing project in the tree (the default startup project).

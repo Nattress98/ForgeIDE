@@ -173,11 +173,7 @@ pub(crate) fn attach_session(
 /// is gone). Used by script tabs to show Running / Exited and enable Restart.
 #[tauri::command]
 pub fn term_status(state: State<'_, TermState>, session: u64) -> Option<u32> {
-    state
-        .manager
-        .exit_status(SessionId(session))
-        .ok()
-        .flatten()
+    state.manager.exit_status(SessionId(session)).ok().flatten()
 }
 
 /// Open (or re-attach to) the managed Claude Code session for `workspace`.

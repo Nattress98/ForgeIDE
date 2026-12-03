@@ -9,8 +9,12 @@ use forge_core::scaffold::{self, CreateRequest, Created, Frameworks, Template};
 
 use crate::workspace::toolchain;
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> Result<T, String> + Send + 'static) -> Result<T, String> {
-    tauri::async_runtime::spawn_blocking(f).await.map_err(|e| e.to_string())?
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 #[derive(serde::Serialize)]
@@ -23,7 +27,11 @@ pub struct NewProjectOptions {
 #[tauri::command]
 pub fn new_project_options() -> NewProjectOptions {
     let tc = toolchain();
-    NewProjectOptions { templates: scaffold::TEMPLATES, frameworks: scaffold::frameworks(tc), dotnet: tc.has_dotnet() }
+    NewProjectOptions {
+        templates: scaffold::TEMPLATES,
+        frameworks: scaffold::frameworks(tc),
+        dotnet: tc.has_dotnet(),
+    }
 }
 
 #[tauri::command]
@@ -38,7 +46,14 @@ pub async fn project_create(req: CreateRequest) -> Result<Created, String> {
 
 #[tauri::command]
 pub async fn solution_add_project(solution: String, project: String) -> Result<String, String> {
-    blocking(move || scaffold::add_to_solution(&PathBuf::from(solution), &PathBuf::from(project), toolchain())).await
+    blocking(move || {
+        scaffold::add_to_solution(
+            &PathBuf::from(solution),
+            &PathBuf::from(project),
+            toolchain(),
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -58,8 +73,13 @@ pub async fn nuget_versions(id: String, prerelease: bool) -> Result<Vec<String>,
 
 /// Install, or update to `version` (latest when `None`).
 #[tauri::command]
-pub async fn nuget_add(project: String, id: String, version: Option<String>) -> Result<String, String> {
-    blocking(move || nuget::add_package(&PathBuf::from(project), &id, version.as_deref(), None)).await
+pub async fn nuget_add(
+    project: String,
+    id: String,
+    version: Option<String>,
+) -> Result<String, String> {
+    blocking(move || nuget::add_package(&PathBuf::from(project), &id, version.as_deref(), None))
+        .await
 }
 
 #[tauri::command]

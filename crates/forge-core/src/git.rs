@@ -81,7 +81,11 @@ fn run(cwd: &Path, args: &[&str], timeout: Duration) -> Result<Vec<u8>, String> 
             Ok(None) if start.elapsed() > timeout => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err(format!("git {} timed out after {}s", args.first().unwrap_or(&""), timeout.as_secs()));
+                return Err(format!(
+                    "git {} timed out after {}s",
+                    args.first().unwrap_or(&""),
+                    timeout.as_secs()
+                ));
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(10)),
             Err(e) => return Err(format!("git: {e}")),
@@ -93,7 +97,11 @@ fn run(cwd: &Path, args: &[&str], timeout: Duration) -> Result<Vec<u8>, String> 
         Ok(stdout)
     } else {
         let msg = String::from_utf8_lossy(&stderr).trim().to_string();
-        Err(if msg.is_empty() { format!("git {} failed ({status})", args.first().unwrap_or(&"")) } else { msg })
+        Err(if msg.is_empty() {
+            format!("git {} failed ({status})", args.first().unwrap_or(&""))
+        } else {
+            msg
+        })
     }
 }
 
@@ -102,7 +110,11 @@ fn text(b: Vec<u8>) -> String {
 }
 
 fn native(p: &str) -> String {
-    if cfg!(windows) { p.replace('/', "\\") } else { p.to_string() }
+    if cfg!(windows) {
+        p.replace('/', "\\")
+    } else {
+        p.to_string()
+    }
 }
 
 /// The repository root containing `dir`.
@@ -113,7 +125,11 @@ pub fn repo_root(dir: &Path) -> Result<PathBuf, String> {
 
 /// Parse `status --porcelain=v2 -z --branch` output.
 pub fn parse_status(root: &Path, raw: &str) -> GitStatus {
-    let mut st = GitStatus { state: "ready", root: root.display().to_string(), ..Default::default() };
+    let mut st = GitStatus {
+        state: "ready",
+        root: root.display().to_string(),
+        ..Default::default()
+    };
     let letter = |c: char| if c == '.' { None } else { Some(c) };
     let mut oid = "";
     let mut parts = raw.split('\0');
@@ -123,15 +139,25 @@ pub fn parse_status(root: &Path, raw: &str) -> GitStatus {
         }
         if let Some(h) = rec.strip_prefix("# ") {
             if let Some(v) = h.strip_prefix("branch.head ") {
-                if v == "(detached)" { st.detached_at = Some(oid.chars().take(7).collect()) } else { st.branch = Some(v.to_string()) }
+                if v == "(detached)" {
+                    st.detached_at = Some(oid.chars().take(7).collect())
+                } else {
+                    st.branch = Some(v.to_string())
+                }
             } else if let Some(v) = h.strip_prefix("branch.oid ") {
                 oid = v;
             } else if let Some(v) = h.strip_prefix("branch.upstream ") {
                 st.upstream = Some(v.to_string());
             } else if let Some(v) = h.strip_prefix("branch.ab ") {
                 let mut it = v.split(' ');
-                st.ahead = it.next().and_then(|s| s.trim_start_matches('+').parse().ok()).unwrap_or(0);
-                st.behind = it.next().and_then(|s| s.trim_start_matches('-').parse().ok()).unwrap_or(0);
+                st.ahead = it
+                    .next()
+                    .and_then(|s| s.trim_start_matches('+').parse().ok())
+                    .unwrap_or(0);
+                st.behind = it
+                    .next()
+                    .and_then(|s| s.trim_start_matches('-').parse().ok())
+                    .unwrap_or(0);
             }
             continue;
         }
@@ -139,17 +165,23 @@ pub fn parse_status(root: &Path, raw: &str) -> GitStatus {
         let (path, orig, xy) = match kind {
             '1' => {
                 let f: Vec<&str> = rec.splitn(9, ' ').collect();
-                if f.len() < 9 { continue }
+                if f.len() < 9 {
+                    continue;
+                }
                 (f[8].to_string(), None, f[1])
             }
             '2' => {
                 let f: Vec<&str> = rec.splitn(10, ' ').collect();
-                if f.len() < 10 { continue }
+                if f.len() < 10 {
+                    continue;
+                }
                 (f[9].to_string(), parts.next().map(str::to_string), f[1])
             }
             'u' => {
                 let f: Vec<&str> = rec.splitn(11, ' ').collect();
-                if f.len() < 11 { continue }
+                if f.len() < 11 {
+                    continue;
+                }
                 (f[10].to_string(), None, "UU")
             }
             '?' => (rec[2..].to_string(), None, "?."),
@@ -157,8 +189,18 @@ pub fn parse_status(root: &Path, raw: &str) -> GitStatus {
         };
         let mut c = xy.chars();
         let (x, y) = (c.next().unwrap_or('.'), c.next().unwrap_or('.'));
-        let (index, worktree) = if kind == '?' { (None, Some('?')) } else { (letter(x), letter(y)) };
-        st.entries.push(GitEntry { abs: native(&root.join(&path).display().to_string()), path, orig_path: orig, index, worktree });
+        let (index, worktree) = if kind == '?' {
+            (None, Some('?'))
+        } else {
+            (letter(x), letter(y))
+        };
+        st.entries.push(GitEntry {
+            abs: native(&root.join(&path).display().to_string()),
+            path,
+            orig_path: orig,
+            index,
+            worktree,
+        });
     }
     st
 }
@@ -169,29 +211,58 @@ pub fn status(workspace: &Path) -> GitStatus {
     let root = match repo_root(workspace) {
         Ok(r) => r,
         Err(e) if e.contains("not installed") => {
-            return GitStatus { state: "noGit", message: e, ..Default::default() };
+            return GitStatus {
+                state: "noGit",
+                message: e,
+                ..Default::default()
+            };
         }
-        Err(e) => return GitStatus { state: "noRepo", message: e, ..Default::default() },
+        Err(e) => {
+            return GitStatus {
+                state: "noRepo",
+                message: e,
+                ..Default::default()
+            };
+        }
     };
-    match run(&root, &["status", "--porcelain=v2", "-z", "--branch"], LOCAL_TIMEOUT) {
+    match run(
+        &root,
+        &["status", "--porcelain=v2", "-z", "--branch"],
+        LOCAL_TIMEOUT,
+    ) {
         Ok(b) => parse_status(&root, &text(b)),
-        Err(e) => GitStatus { state: "noRepo", message: e, ..Default::default() },
+        Err(e) => GitStatus {
+            state: "noRepo",
+            message: e,
+            ..Default::default()
+        },
     }
 }
 
 fn rel(root: &Path, abs: &str) -> String {
     let p = Path::new(abs);
-    p.strip_prefix(root).unwrap_or(p).display().to_string().replace('\\', "/")
+    p.strip_prefix(root)
+        .unwrap_or(p)
+        .display()
+        .to_string()
+        .replace('\\', "/")
 }
 
 /// Text of `path` at HEAD (empty for files not in HEAD, e.g. new files).
 pub fn show_head(root: &Path, path: &str) -> String {
     let spec = format!("HEAD:{}", rel(root, path));
-    run(root, &["show", &spec], LOCAL_TIMEOUT).map(text).unwrap_or_default()
+    run(root, &["show", &spec], LOCAL_TIMEOUT)
+        .map(text)
+        .unwrap_or_default()
 }
 
 fn has_head(root: &Path) -> bool {
-    run(root, &["rev-parse", "--verify", "-q", "HEAD"], LOCAL_TIMEOUT).is_ok()
+    run(
+        root,
+        &["rev-parse", "--verify", "-q", "HEAD"],
+        LOCAL_TIMEOUT,
+    )
+    .is_ok()
 }
 
 fn with_paths<'a>(base: &[&'a str], paths: &'a [String]) -> Vec<&'a str> {
@@ -204,13 +275,21 @@ fn with_paths<'a>(base: &[&'a str], paths: &'a [String]) -> Vec<&'a str> {
 /// Stage `paths` (relative or absolute); empty = everything.
 pub fn stage(root: &Path, paths: &[String]) -> Result<(), String> {
     let rels: Vec<String> = paths.iter().map(|p| rel(root, p)).collect();
-    let args = if rels.is_empty() { vec!["add", "-A"] } else { with_paths(&["add", "-A"], &rels) };
+    let args = if rels.is_empty() {
+        vec!["add", "-A"]
+    } else {
+        with_paths(&["add", "-A"], &rels)
+    };
     run(root, &args, LOCAL_TIMEOUT).map(|_| ())
 }
 
 /// Unstage `paths`; empty = everything.
 pub fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
-    let rels: Vec<String> = if paths.is_empty() { vec![".".into()] } else { paths.iter().map(|p| rel(root, p)).collect() };
+    let rels: Vec<String> = if paths.is_empty() {
+        vec![".".into()]
+    } else {
+        paths.iter().map(|p| rel(root, p)).collect()
+    };
     let args = if has_head(root) {
         with_paths(&["restore", "--staged"], &rels)
     } else {
@@ -223,7 +302,10 @@ pub fn unstage(root: &Path, paths: &[String]) -> Result<(), String> {
 /// from the index (`restore --worktree`), so anything already staged is kept;
 /// untracked files/dirs are deleted (`clean`). Conflicted files are skipped.
 pub fn discard(root: &Path, paths: &[String]) -> Result<(), String> {
-    let want: Vec<String> = paths.iter().map(|p| rel(root, p).trim_end_matches('/').to_string()).collect();
+    let want: Vec<String> = paths
+        .iter()
+        .map(|p| rel(root, p).trim_end_matches('/').to_string())
+        .collect();
     let (mut tracked, mut untracked) = (Vec::new(), Vec::new());
     for e in status(root).entries {
         let Some(w) = e.worktree else { continue };
@@ -237,10 +319,18 @@ pub fn discard(root: &Path, paths: &[String]) -> Result<(), String> {
         }
     }
     if !tracked.is_empty() {
-        run(root, &with_paths(&["restore", "--worktree"], &tracked), LOCAL_TIMEOUT)?;
+        run(
+            root,
+            &with_paths(&["restore", "--worktree"], &tracked),
+            LOCAL_TIMEOUT,
+        )?;
     }
     if !untracked.is_empty() {
-        run(root, &with_paths(&["clean", "-f", "-d", "-q"], &untracked), LOCAL_TIMEOUT)?;
+        run(
+            root,
+            &with_paths(&["clean", "-f", "-d", "-q"], &untracked),
+            LOCAL_TIMEOUT,
+        )?;
     }
     Ok(())
 }
@@ -253,13 +343,24 @@ pub struct Stash {
 }
 
 pub fn stash_list(root: &Path) -> Result<Vec<Stash>, String> {
-    let out = text(run(root, &["stash", "list", "--format=%gd%x00%s"], LOCAL_TIMEOUT)?);
+    let out = text(run(
+        root,
+        &["stash", "list", "--format=%gd%x00%s"],
+        LOCAL_TIMEOUT,
+    )?);
     Ok(out
         .lines()
         .filter_map(|l| {
             let (gd, msg) = l.split_once('\0')?;
-            let index = gd.strip_prefix("stash@{")?.strip_suffix('}')?.parse().ok()?;
-            Some(Stash { index, message: msg.to_string() })
+            let index = gd
+                .strip_prefix("stash@{")?
+                .strip_suffix('}')?
+                .parse()
+                .ok()?;
+            Some(Stash {
+                index,
+                message: msg.to_string(),
+            })
         })
         .collect())
 }
@@ -302,9 +403,20 @@ pub fn commit(root: &Path, message: &str) -> Result<(), String> {
 
 /// Local branch names and the current one (if any).
 pub fn branches(root: &Path) -> Result<(Vec<String>, Option<String>), String> {
-    let list = text(run(root, &["branch", "--list", "--format=%(refname:short)"], LOCAL_TIMEOUT)?);
-    let names: Vec<String> = list.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('(')).map(String::from).collect();
-    let cur = text(run(root, &["branch", "--show-current"], LOCAL_TIMEOUT)?).trim().to_string();
+    let list = text(run(
+        root,
+        &["branch", "--list", "--format=%(refname:short)"],
+        LOCAL_TIMEOUT,
+    )?);
+    let names: Vec<String> = list
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty() && !l.starts_with('('))
+        .map(String::from)
+        .collect();
+    let cur = text(run(root, &["branch", "--show-current"], LOCAL_TIMEOUT)?)
+        .trim()
+        .to_string();
     Ok((names, if cur.is_empty() { None } else { Some(cur) }))
 }
 
@@ -323,7 +435,11 @@ pub fn pull(root: &Path) -> Result<String, String> {
 /// Push the current branch, setting `origin` as upstream when it has none.
 pub fn push(root: &Path) -> Result<String, String> {
     let st = status(root);
-    let args: Vec<&str> = if st.upstream.is_some() { vec!["push"] } else { vec!["push", "--set-upstream", "origin", "HEAD"] };
+    let args: Vec<&str> = if st.upstream.is_some() {
+        vec!["push"]
+    } else {
+        vec!["push", "--set-upstream", "origin", "HEAD"]
+    };
     run(root, &args, NETWORK_TIMEOUT).map(text)
 }
 
@@ -352,10 +468,16 @@ mod tests {
                    2 R. N... 100644 100644 100644 a b R100 new.cs\0old.cs\0\
                    ? untracked file.txt\0";
         let s = parse_status(Path::new("/r"), raw);
-        assert_eq!((s.branch.as_deref(), s.ahead, s.behind), (Some("main"), 2, 1));
+        assert_eq!(
+            (s.branch.as_deref(), s.ahead, s.behind),
+            (Some("main"), 2, 1)
+        );
         assert_eq!(s.upstream.as_deref(), Some("origin/main"));
         assert_eq!(s.entries.len(), 3);
-        assert_eq!((s.entries[0].index, s.entries[0].worktree), (None, Some('M')));
+        assert_eq!(
+            (s.entries[0].index, s.entries[0].worktree),
+            (None, Some('M'))
+        );
         assert_eq!(s.entries[1].orig_path.as_deref(), Some("old.cs"));
         assert_eq!(s.entries[1].index, Some('R'));
         assert_eq!(s.entries[2].path, "untracked file.txt");
@@ -422,15 +544,24 @@ mod tests {
         std::fs::write(root.join("b.txt"), "staged+more\n").unwrap();
 
         discard(&root, &["a.txt".into()]).unwrap();
-        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "one\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "one\n"
+        );
         assert!(root.join("new.txt").exists());
 
         discard(&root, &[]).unwrap();
         assert!(!root.join("new.txt").exists());
-        assert_eq!(std::fs::read_to_string(root.join("b.txt")).unwrap(), "staged\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join("b.txt")).unwrap(),
+            "staged\n"
+        );
         let s = status(&root);
         assert_eq!(s.entries.len(), 1);
-        assert_eq!((s.entries[0].index, s.entries[0].worktree), (Some('M'), None));
+        assert_eq!(
+            (s.entries[0].index, s.entries[0].worktree),
+            (Some('M'), None)
+        );
     }
 
     #[test]
@@ -447,7 +578,10 @@ mod tests {
         assert!(l[0].message.contains("my work"), "{}", l[0].message);
 
         stash_apply(&root, 0).unwrap();
-        assert_eq!(std::fs::read_to_string(root.join("a.txt")).unwrap(), "changed\n");
+        assert_eq!(
+            std::fs::read_to_string(root.join("a.txt")).unwrap(),
+            "changed\n"
+        );
         assert!(root.join("new.txt").exists());
         assert_eq!(stash_list(&root).unwrap().len(), 1); // apply keeps it
 
@@ -487,13 +621,24 @@ mod tests {
         git(remote.path(), &["init", "-q", "--bare", "-b", "main"]);
         let d = repo();
         let root = repo_root(d.path()).unwrap();
-        git(&root, &["remote", "add", "origin", &remote.path().display().to_string()]);
+        git(
+            &root,
+            &[
+                "remote",
+                "add",
+                "origin",
+                &remote.path().display().to_string(),
+            ],
+        );
         std::fs::write(root.join("a.txt"), "x").unwrap();
         stage(&root, &[]).unwrap();
         commit(&root, "init").unwrap();
         push(&root).unwrap(); // sets upstream
         let s = status(&root);
-        assert_eq!((s.upstream.as_deref(), s.ahead, s.behind), (Some("origin/main"), 0, 0));
+        assert_eq!(
+            (s.upstream.as_deref(), s.ahead, s.behind),
+            (Some("origin/main"), 0, 0)
+        );
         std::fs::write(root.join("b.txt"), "y").unwrap();
         stage(&root, &[]).unwrap();
         commit(&root, "second").unwrap();

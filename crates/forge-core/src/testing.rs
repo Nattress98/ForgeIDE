@@ -18,8 +18,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::build::{BuildError, Canceller, process_env};
 use crate::discovery::{CandidateKind, discover};
-use crate::project::read_project_static;
 use crate::proc_tree::{self, Running};
+use crate::project::read_project_static;
 
 // ---------------------------------------------------------------------------
 // Discovery
@@ -43,7 +43,10 @@ fn framework_of(package: &str) -> Option<&'static str> {
         Some("xunit")
     } else if p == "nunit" || p.starts_with("nunit.") || p == "nunit3testadapter" {
         Some("nunit")
-    } else if p == "mstest" || p.starts_with("mstest.") || p == "microsoft.visualstudio.testplatform.testframework" {
+    } else if p == "mstest"
+        || p.starts_with("mstest.")
+        || p == "microsoft.visualstudio.testplatform.testframework"
+    {
         Some("mstest")
     } else {
         None
@@ -58,7 +61,9 @@ pub fn detect_test_project(project: &Path) -> Option<TestProject> {
         .package_references
         .iter()
         .any(|p| p.name.eq_ignore_ascii_case("Microsoft.NET.Test.Sdk"));
-    let text = std::fs::read_to_string(project).unwrap_or_default().to_ascii_lowercase();
+    let text = std::fs::read_to_string(project)
+        .unwrap_or_default()
+        .to_ascii_lowercase();
     let flagged = text.contains("<istestproject>true</istestproject>");
     let explicitly_not = text.contains("<istestproject>false</istestproject>");
     if !(has_sdk || flagged) || (explicitly_not && !flagged) {
@@ -222,7 +227,9 @@ pub fn parse_trx(xml: &str) -> Result<Vec<TestResult>, String> {
                             test_id: xattr(e, "testId").unwrap_or_default(),
                             name: xattr(e, "testName").unwrap_or_default(),
                             outcome: outcome_of(&xattr(e, "outcome").unwrap_or_default()),
-                            duration_ms: parse_duration_ms(&xattr(e, "duration").unwrap_or_default()),
+                            duration_ms: parse_duration_ms(
+                                &xattr(e, "duration").unwrap_or_default(),
+                            ),
                             message: None,
                             stack_trace: None,
                             std_out: None,
@@ -469,14 +476,21 @@ pub fn start_tests(request: &TestRequest) -> Result<TestHandle, BuildError> {
     std::fs::create_dir_all(&dir).map_err(BuildError::ArtifactDir)?;
     let mut cmd = Command::new("dotnet");
     cmd.args(test_args(request, &dir)).envs(process_env());
-    if let Some(d) = request.target.parent().filter(|d| !d.as_os_str().is_empty()) {
+    if let Some(d) = request
+        .target
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+    {
         cmd.current_dir(d);
     }
     let (tx, rx) = mpsc::channel();
     let tx_line = Mutex::new(tx.clone());
     let started = Instant::now();
     let on_line = move |text: String| {
-        let _ = tx_line.lock().unwrap_or_else(|e| e.into_inner()).send(TestEvent::Output(text));
+        let _ = tx_line
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .send(TestEvent::Output(text));
     };
     let results_dir = Arc::new(dir);
     let on_exit = move |code: Option<i32>, cancelled: bool| {
@@ -516,8 +530,18 @@ mod tests {
         let fail = &r[1];
         assert_eq!(fail.outcome, TestOutcome::Failed);
         assert_eq!(fail.duration_ms, 1500);
-        assert!(fail.message.as_deref().unwrap().contains("Expected: 5 <and> 4"));
-        assert!(fail.stack_trace.as_deref().unwrap().contains("MathTests.cs:line 21"));
+        assert!(
+            fail.message
+                .as_deref()
+                .unwrap()
+                .contains("Expected: 5 <and> 4")
+        );
+        assert!(
+            fail.stack_trace
+                .as_deref()
+                .unwrap()
+                .contains("MathTests.cs:line 21")
+        );
         assert_eq!(r[2].outcome, TestOutcome::Skipped);
         assert_eq!(r[2].fully_qualified_name, "Calc.Tests.MathTests.Ignored");
     }
@@ -542,7 +566,10 @@ mod tests {
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
         assert!(a.windows(2).any(|w| w == ["--logger", "trx"]));
-        assert!(a.windows(2).any(|w| w == ["--filter", "FullyQualifiedName=A.B.M"]));
+        assert!(
+            a.windows(2)
+                .any(|w| w == ["--filter", "FullyQualifiedName=A.B.M"])
+        );
         assert!(a.windows(2).any(|w| w == ["--results-directory", "res"]));
     }
 

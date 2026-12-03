@@ -280,9 +280,7 @@ impl Target {
                 "skipFiles": SKIP_FILES,
                 "continueOnAttach": false,
             }),
-            Target::Browser {
-                url, web_root, ..
-            } => json!({
+            Target::Browser { url, web_root, .. } => json!({
                 "type": self.adapter_id(),
                 "request": "launch",
                 "name": format!("Open {url}"),

@@ -25,8 +25,14 @@ const DEFAULT_SEARCH: &str = "https://azuresearch-usnc.nuget.org/query";
 const DEFAULT_FLAT: &str = "https://api.nuget.org/v3-flatcontainer/";
 
 /// Run a command with a timeout; returns (success, stdout + stderr).
-fn run_capture(mut cmd: Command, what: &str, timeout: Duration) -> Result<(bool, String, String), String> {
-    cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+fn run_capture(
+    mut cmd: Command,
+    what: &str,
+    timeout: Duration,
+) -> Result<(bool, String, String), String> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     crate::no_window(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
@@ -74,8 +80,24 @@ pub fn run_dotnet(args: &[&str], cwd: Option<&Path>, timeout: Duration) -> Resul
         cmd.current_dir(c);
     }
     let (ok, so, se) = run_capture(cmd, "dotnet", timeout)?;
-    let combined = format!("{}{}", so.trim_end(), if se.trim().is_empty() { String::new() } else { format!("\n{}", se.trim_end()) });
-    if ok { Ok(combined) } else { Err(format!("dotnet {} failed:\n{}", args.first().unwrap_or(&""), combined)) }
+    let combined = format!(
+        "{}{}",
+        so.trim_end(),
+        if se.trim().is_empty() {
+            String::new()
+        } else {
+            format!("\n{}", se.trim_end())
+        }
+    );
+    if ok {
+        Ok(combined)
+    } else {
+        Err(format!(
+            "dotnet {} failed:\n{}",
+            args.first().unwrap_or(&""),
+            combined
+        ))
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -105,21 +127,41 @@ fn s(v: &Value, k: &str) -> Option<String> {
 /// Parse `dotnet list <proj> package --format json` into top-level packages,
 /// merged across target frameworks. Tolerates leading non-JSON lines.
 pub fn parse_list_package(text: &str) -> Result<Vec<InstalledPackage>, String> {
-    let start = text.find('{').ok_or("dotnet list package returned no JSON")?;
-    let v: Value = serde_json::from_str(&text[start..]).map_err(|e| format!("invalid JSON from dotnet list package: {e}"))?;
+    let start = text
+        .find('{')
+        .ok_or("dotnet list package returned no JSON")?;
+    let v: Value = serde_json::from_str(&text[start..])
+        .map_err(|e| format!("invalid JSON from dotnet list package: {e}"))?;
     let mut by_id: BTreeMap<String, InstalledPackage> = BTreeMap::new();
-    for proj in v.get("projects").and_then(Value::as_array).into_iter().flatten() {
-        for fw in proj.get("frameworks").and_then(Value::as_array).into_iter().flatten() {
+    for proj in v
+        .get("projects")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        for fw in proj
+            .get("frameworks")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
             let fw_name = s(fw, "framework").unwrap_or_default();
-            for p in fw.get("topLevelPackages").and_then(Value::as_array).into_iter().flatten() {
+            for p in fw
+                .get("topLevelPackages")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+            {
                 let Some(id) = s(p, "id") else { continue };
-                let e = by_id.entry(id.to_ascii_lowercase()).or_insert_with(|| InstalledPackage {
-                    id: id.clone(),
-                    requested: s(p, "requestedVersion").unwrap_or_default(),
-                    resolved: s(p, "resolvedVersion"),
-                    latest: None,
-                    frameworks: Vec::new(),
-                });
+                let e = by_id
+                    .entry(id.to_ascii_lowercase())
+                    .or_insert_with(|| InstalledPackage {
+                        id: id.clone(),
+                        requested: s(p, "requestedVersion").unwrap_or_default(),
+                        resolved: s(p, "resolvedVersion"),
+                        latest: None,
+                        frameworks: Vec::new(),
+                    });
                 if e.latest.is_none() {
                     e.latest = s(p, "latestVersion");
                 }
@@ -157,7 +199,10 @@ pub fn list_installed(project: &Path) -> Result<Vec<InstalledPackage>, String> {
         && let Ok(out) = parse_list_package(&t)
     {
         for p in &mut pkgs {
-            p.latest = out.iter().find(|o| o.id.eq_ignore_ascii_case(&p.id)).and_then(|o| o.latest.clone());
+            p.latest = out
+                .iter()
+                .find(|o| o.id.eq_ignore_ascii_case(&p.id))
+                .and_then(|o| o.latest.clone());
         }
     }
     Ok(pkgs)
@@ -165,7 +210,12 @@ pub fn list_installed(project: &Path) -> Result<Vec<InstalledPackage>, String> {
 
 /// `dotnet add <project> package <id> [--version v] [--source s]` (install or
 /// update to that version). Returns the CLI output.
-pub fn add_package(project: &Path, id: &str, version: Option<&str>, source: Option<&str>) -> Result<String, String> {
+pub fn add_package(
+    project: &Path,
+    id: &str,
+    version: Option<&str>,
+    source: Option<&str>,
+) -> Result<String, String> {
     let p = project.to_string_lossy();
     let mut args = vec!["add", p.as_ref(), "package", id];
     if let Some(v) = version.filter(|v| !v.is_empty()) {
@@ -180,7 +230,11 @@ pub fn add_package(project: &Path, id: &str, version: Option<&str>, source: Opti
 /// `dotnet remove <project> package <id>`.
 pub fn remove_package(project: &Path, id: &str) -> Result<String, String> {
     let p = project.to_string_lossy();
-    run_dotnet(&["remove", p.as_ref(), "package", id], project.parent(), CHANGE_TIMEOUT)
+    run_dotnet(
+        &["remove", p.as_ref(), "package", id],
+        project.parent(),
+        CHANGE_TIMEOUT,
+    )
 }
 
 // ---------------------------------------------------------------------------
@@ -213,7 +267,11 @@ pub fn parse_service_index(text: &str) -> Option<(String, String)> {
     let res = v.get("resources")?.as_array()?;
     let find = |prefix: &str| {
         res.iter()
-            .find(|r| r.get("@type").and_then(Value::as_str).is_some_and(|t| t.starts_with(prefix)))
+            .find(|r| {
+                r.get("@type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|t| t.starts_with(prefix))
+            })
             .and_then(|r| s(r, "@id"))
     };
     Some((find("SearchQueryService")?, find("PackageBaseAddress")?))
@@ -221,13 +279,21 @@ pub fn parse_service_index(text: &str) -> Option<(String, String)> {
 
 /// Parse a v3 search (`/query`) response.
 pub fn parse_search(text: &str) -> Result<Vec<SearchHit>, String> {
-    let v: Value = serde_json::from_str(text).map_err(|e| format!("invalid search response: {e}"))?;
-    let data = v.get("data").and_then(Value::as_array).ok_or("search response has no data")?;
+    let v: Value =
+        serde_json::from_str(text).map_err(|e| format!("invalid search response: {e}"))?;
+    let data = v
+        .get("data")
+        .and_then(Value::as_array)
+        .ok_or("search response has no data")?;
     Ok(data
         .iter()
         .filter_map(|d| {
             let authors = match d.get("authors") {
-                Some(Value::Array(a)) => a.iter().filter_map(Value::as_str).collect::<Vec<_>>().join(", "),
+                Some(Value::Array(a)) => a
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .collect::<Vec<_>>()
+                    .join(", "),
                 Some(Value::String(a)) => a.clone(),
                 _ => String::new(),
             };
@@ -250,16 +316,30 @@ pub fn parse_search(text: &str) -> Result<Vec<SearchHit>, String> {
 
 /// Parse a flat-container `index.json` (`{"versions": [...]}`), oldest first.
 pub fn parse_versions(text: &str) -> Result<Vec<String>, String> {
-    let v: Value = serde_json::from_str(text).map_err(|e| format!("invalid versions response: {e}"))?;
+    let v: Value =
+        serde_json::from_str(text).map_err(|e| format!("invalid versions response: {e}"))?;
     Ok(v.get("versions")
         .and_then(Value::as_array)
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(str::to_string))
+                .collect()
+        })
         .unwrap_or_default())
 }
 
 fn http_get(url: &str) -> Result<String, String> {
     let mut cmd = Command::new("curl");
-    cmd.args(["-sS", "-L", "--fail", "--max-time", HTTP_TIMEOUT_SECS, "-H", "Accept: application/json", url]);
+    cmd.args([
+        "-sS",
+        "-L",
+        "--fail",
+        "--max-time",
+        HTTP_TIMEOUT_SECS,
+        "-H",
+        "Accept: application/json",
+        url,
+    ]);
     let (ok, so, se) = run_capture(cmd, "curl", Duration::from_secs(30))?;
     if ok {
         Ok(so)
@@ -295,14 +375,25 @@ fn encode(q: &str) -> String {
 /// Search nuget.org.
 pub fn search(query: &str, prerelease: bool) -> Result<Vec<SearchHit>, String> {
     let (search, _) = endpoints();
-    let url = format!("{search}?q={}&take=30&prerelease={prerelease}&semVerLevel=2.0.0", encode(query.trim()));
+    let url = format!(
+        "{search}?q={}&take=30&prerelease={prerelease}&semVerLevel=2.0.0",
+        encode(query.trim())
+    );
     parse_search(&http_get(&url)?)
 }
 
 /// All versions of a package on nuget.org, newest first.
 pub fn package_versions(id: &str, prerelease: bool) -> Result<Vec<String>, String> {
     let (_, flat) = endpoints();
-    let url = format!("{}{}/index.json", if flat.ends_with('/') { flat } else { format!("{flat}/") }, encode(&id.to_ascii_lowercase()));
+    let url = format!(
+        "{}{}/index.json",
+        if flat.ends_with('/') {
+            flat
+        } else {
+            format!("{flat}/")
+        },
+        encode(&id.to_ascii_lowercase())
+    );
     let mut v = parse_versions(&http_get(&url)?)?;
     if !prerelease {
         v.retain(|x| !x.contains('-'));
@@ -336,7 +427,11 @@ mod tests {
 
     #[test]
     fn list_package_without_projects_is_empty_and_garbage_errors() {
-        assert!(parse_list_package(r#"{"version":1,"projects":[]}"#).unwrap().is_empty());
+        assert!(
+            parse_list_package(r#"{"version":1,"projects":[]}"#)
+                .unwrap()
+                .is_empty()
+        );
         assert!(parse_list_package("no json here").is_err());
     }
 
@@ -362,9 +457,15 @@ mod tests {
         let t = r#"{"version":"3.0.0","resources":[
           {"@id":"https://x/query","@type":"SearchQueryService/3.5.0"},
           {"@id":"https://x/flat/","@type":"PackageBaseAddress/3.0.0"}]}"#;
-        assert_eq!(parse_service_index(t), Some(("https://x/query".into(), "https://x/flat/".into())));
+        assert_eq!(
+            parse_service_index(t),
+            Some(("https://x/query".into(), "https://x/flat/".into()))
+        );
         assert_eq!(parse_service_index(r#"{"resources":[]}"#), None);
-        assert_eq!(parse_versions(r#"{"versions":["1.0.0","2.0.0-beta"]}"#).unwrap(), ["1.0.0", "2.0.0-beta"]);
+        assert_eq!(
+            parse_versions(r#"{"versions":["1.0.0","2.0.0-beta"]}"#).unwrap(),
+            ["1.0.0", "2.0.0-beta"]
+        );
     }
 
     #[test]

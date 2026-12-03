@@ -118,7 +118,10 @@ impl HubInner {
 
     fn kill_all(&self) {
         self.killed.store(true, Ordering::SeqCst);
-        let all: Vec<_> = lock(&self.sessions).iter().map(|(_, c)| c.clone()).collect();
+        let all: Vec<_> = lock(&self.sessions)
+            .iter()
+            .map(|(_, c)| c.clone())
+            .collect();
         for c in all {
             c.kill();
         }
@@ -296,7 +299,7 @@ impl Hub {
                 chosen = Some(r);
             }
         }
-        chosen.unwrap_or_else(|| Err(DapError::Disconnected))
+        chosen.unwrap_or(Err(DapError::Disconnected))
     }
 
     /// Ask every session to disconnect (terminating the debuggee), then kill

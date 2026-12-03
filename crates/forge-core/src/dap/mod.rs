@@ -455,7 +455,9 @@ impl DapClient {
 
     /// Connect to a DAP server listening on TCP (js-debug's standalone
     /// server). Each connection is an independent debug session.
-    pub fn connect_tcp(addr: std::net::SocketAddr) -> std::io::Result<(DapClient, Receiver<DapEvent>)> {
+    pub fn connect_tcp(
+        addr: std::net::SocketAddr,
+    ) -> std::io::Result<(DapClient, Receiver<DapEvent>)> {
         let stream = std::net::TcpStream::connect_timeout(&addr, Duration::from_secs(5))?;
         let _ = stream.set_nodelay(true);
         let reader = stream.try_clone()?;
