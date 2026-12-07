@@ -33,6 +33,11 @@ export function initEditorCommands() {
     ["Ctrl+K, Ctrl+D", "Format document"],
     ["Ctrl+K, Ctrl+F", "Format selection"],
     ["Ctrl+K, Ctrl+E", "Code cleanup (remove unnecessary usings + format)"],
+    ["F12", "Go to definition"],
+    ["Ctrl+F12", "Go to implementation"],
+    ["Shift+F12", "Find all references"],
+    ["Alt+F12", "Peek definition"],
+    ["Ctrl+R, Ctrl+R", "Rename symbol (also F2)"],
   ]) registerShortcut({ keys, title, category: "Editor (Visual Studio)" });
   onEditorCreated((ed) => {
     const run = (id: string) => () => ed.trigger("keyboard", id, {});
@@ -46,7 +51,19 @@ export function initEditorCommands() {
     ed.addCommand(chord(K.KeyE), () => {
       void cleanupDocument(ed).then((done) => toast(done ? `Code cleanup: ${done}` : "Code cleanup: nothing to do"));
     });
-    // F12 / Shift+F12 / Ctrl+F12 / F2 match Visual Studio already (Monaco defaults);
-    // Ctrl+. opens quick actions in both.
+    // Navigation (VS): bound explicitly so they do not depend on Monaco's defaults.
+    ed.addCommand(K.F12, run("editor.action.revealDefinition"));
+    ed.addCommand(M.CtrlCmd | K.F12, run("editor.action.goToImplementation"));
+    ed.addCommand(M.Shift | K.F12, run("editor.action.goToReferences"));
+    ed.addCommand(M.Alt | K.F12, run("editor.action.peekDefinition"));
+    // F2 renames (Monaco default); Ctrl+R, Ctrl+R is handled with the Ctrl+R chords
+    // in main.tsx. Ctrl+. opens quick actions.
   });
+}
+
+/** Rename the symbol at the caret of the focused editor. False when no editor has focus. */
+export function renameAtCaret(): boolean {
+  const ed = monaco.editor.getEditors().find((e) => e.hasTextFocus());
+  ed?.trigger("keyboard", "editor.action.rename", {});
+  return !!ed;
 }

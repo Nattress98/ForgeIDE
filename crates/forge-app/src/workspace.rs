@@ -480,6 +480,17 @@ static HAD_WORKSPACE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicB
 /// first (LSP shutdown/exit, Ctrl+C to Claude), killing after a short timeout.
 /// Output from processes being torn down is dropped, not surfaced.
 fn teardown_previous(app: &AppHandle) {
+    teardown(app, true);
+}
+
+/// App exit: stop everything the workspace started so nothing keeps running
+/// (and keeps build outputs locked) after the window is gone. The build-server
+/// shutdown is fired without waiting so exit stays quick.
+pub fn teardown_on_exit(app: &AppHandle) {
+    teardown(app, false);
+}
+
+fn teardown(app: &AppHandle, wait_build_servers: bool) {
     use std::sync::atomic::Ordering;
     crate::terminal::shutdown_claude(app);
     app.state::<crate::buildrun::ProcState>().cancel_all();
@@ -493,7 +504,9 @@ fn teardown_previous(app: &AppHandle) {
             .stdout(std::process::Stdio::null())
             .stderr(std::process::Stdio::null());
         forge_core::no_window(&mut cmd);
-        if let Ok(mut child) = cmd.spawn() {
+        if let Ok(mut child) = cmd.spawn()
+            && wait_build_servers
+        {
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(8);
             while matches!(child.try_wait(), Ok(None)) {
                 if std::time::Instant::now() >= deadline {

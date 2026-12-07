@@ -1467,6 +1467,59 @@ html[data-theme="light"] body {
   flex: 1;
   min-width: 0;
 }
+.branch-picker {
+  position: relative;
+}
+.branch-btn {
+  width: 100%;
+  justify-content: space-between;
+  padding: 3px 6px;
+  border-color: var(--border);
+}
+.branch-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.branch-pop {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 1000;
+  min-width: 220px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 8px 24px #0008;
+}
+.branch-pop input {
+  background: var(--bg);
+}
+.branch-list {
+  max-height: 320px;
+  overflow: auto;
+}
+.branch-list .menu-item {
+  display: block;
+  padding: 4px 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.branch-list .menu-item:hover {
+  background: transparent;
+}
+.branch-list .menu-item.sel {
+  background: var(--bg-sel);
+}
+.branch-list .menu-item.current {
+  font-weight: 600;
+}
 .git-btn {
   display: inline-flex;
   align-items: center;

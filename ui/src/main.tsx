@@ -31,7 +31,7 @@ import { CallStackPanel, LocalsPanel, WatchPanel, debugTestApi, handleDebugKey, 
 import { claudePanel, setTerminalWorkspace, shellPanel } from "./terminal";
 import { ActivityBar, LoadingOverlay, LspConsentBar, StatusBar, TopBar, type RecentEntry, type ShellActions } from "./shell";
 import { cleanupDocument, initLsp, lspConsent, lspDebug, lspStatus } from "./lsp";
-import { initEditorCommands, registerShortcut } from "./commands";
+import { initEditorCommands, registerShortcut, renameAtCaret } from "./commands";
 import { initPlacement, kindOf, placementFor } from "./placement";
 import { initShortcuts, openShortcuts } from "./shortcuts";
 import { initGoTo, openGoTo } from "./goto";
@@ -514,8 +514,16 @@ window.addEventListener(
       void runAllTests();
       return;
     }
+    // Ctrl+R, Ctrl+R (or Ctrl+R, R): rename the symbol at the caret (Visual Studio).
+    if (chordR && !e.altKey && !e.shiftKey && key === "r") {
+      chordR = false;
+      e.preventDefault();
+      e.stopPropagation();
+      renameAtCaret();
+      return;
+    }
     chordR = ctrl && !e.shiftKey && !e.altKey && key === "r";
-    // Ctrl+R would reload the webview; it is the first key of the Run Tests chord.
+    // Ctrl+R would reload the webview; it is the first key of the Run Tests and Rename chords.
     if (chordR) {
       e.preventDefault();
       e.stopPropagation();

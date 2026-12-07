@@ -309,6 +309,96 @@ function Section(props: { title: string; entries: GitEntry[]; staged: boolean })
   );
 }
 
+/** Branch switcher: a button that opens a searchable list (search box focused on open). */
+function BranchPicker() {
+  const [open, setOpen] = createSignal(false);
+  const [q, setQ] = createSignal("");
+  const [sel, setSel] = createSignal(0);
+  let wrap!: HTMLDivElement;
+  let list: HTMLDivElement | undefined;
+  const shown = createMemo(() => {
+    const s = q().trim().toLowerCase();
+    return s ? branches().filter((b) => b.toLowerCase().includes(s)) : branches();
+  });
+  const close = () => {
+    setOpen(false);
+    setQ("");
+  };
+  const pick = (name: string | undefined) => {
+    if (!name) return;
+    close();
+    if (name !== gitStatus().branch) void act("switch", (r) => ipc.gitSwitch(r, name), `Switched to ${name}`);
+  };
+  const move = (d: number) => {
+    const n = shown().length;
+    if (!n) return;
+    setSel((sel() + d + n) % n);
+    list?.children[sel()]?.scrollIntoView({ block: "nearest" });
+  };
+  createEffect(() => {
+    if (!open()) return;
+    const outside = (e: MouseEvent) => {
+      if (!wrap.contains(e.target as Node)) close();
+    };
+    document.addEventListener("mousedown", outside);
+    onCleanup(() => document.removeEventListener("mousedown", outside));
+  });
+  return (
+    <div class="git-branch branch-picker" ref={wrap}>
+      <button
+        class="branch-btn"
+        title="Switch branch"
+        disabled={busy()}
+        onClick={() => {
+          setSel(Math.max(0, branches().indexOf(gitStatus().branch ?? "")));
+          setOpen(!open());
+        }}
+      >
+        <span class="branch-name">{gitStatus().branch ?? `(detached ${gitStatus().detachedAt ?? ""})`}</span>
+        <Icon name="chevron-down" />
+      </button>
+      <Show when={open()}>
+        <div class="branch-pop">
+          <input
+            ref={(el) => queueMicrotask(() => el.focus())}
+            placeholder="Search branches"
+            spellcheck={false}
+            value={q()}
+            onInput={(e) => {
+              setQ(e.currentTarget.value);
+              setSel(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === "ArrowDown") move(1);
+              else if (e.key === "ArrowUp") move(-1);
+              else if (e.key === "Enter") pick(shown()[sel()]);
+              else if (e.key === "Escape") close();
+              else return;
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+          />
+          <div class="branch-list" ref={list}>
+            <For each={shown()} fallback={<div class="palette-empty">No matching branches</div>}>
+              {(b, i) => (
+                <div
+                  class="menu-item"
+                  classList={{ sel: i() === sel(), current: b === gitStatus().branch }}
+                  title={b}
+                  onMouseEnter={() => setSel(i())}
+                  onClick={() => pick(b)}
+                >
+                  {b}
+                </div>
+              )}
+            </For>
+          </div>
+        </div>
+      </Show>
+    </div>
+  );
+}
+
 export function GitPanel(props: { workspace: Accessor<unknown> }) {
   onCleanup(() => clearTimeout(timer));
   const st = gitStatus;
@@ -352,20 +442,7 @@ export function GitPanel(props: { workspace: Accessor<unknown> }) {
         >
           <div class="git-head">
             <Icon name="git-branch" />
-            <select
-              class="git-branch"
-              disabled={busy()}
-              value={st().branch ?? ""}
-              onChange={(e) => {
-                const name = e.currentTarget.value;
-                void act("switch", (r) => ipc.gitSwitch(r, name), `Switched to ${name}`);
-              }}
-            >
-              <Show when={!st().branch}>
-                <option value="">{`(detached ${st().detachedAt ?? ""})`}</option>
-              </Show>
-              <For each={branches()}>{(b) => <option value={b}>{b}</option>}</For>
-            </select>
+            <BranchPicker />
             <button
               class="git-btn"
               title={st().upstream ? `Pull from ${st().upstream}` : "Pull (no upstream)"}

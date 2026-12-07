@@ -147,6 +147,13 @@ fn main() {
             projects::nuget_add,
             projects::nuget_remove,
         ])
-        .run(tauri::generate_context!())
-        .expect("failed to run Forge");
+        .build(tauri::generate_context!())
+        .expect("failed to run Forge")
+        .run(|app, event| {
+            // Closing the window must not leave `dotnet run` trees, the debuggee
+            // or build servers alive: they keep bin/obj DLLs locked.
+            if let tauri::RunEvent::Exit = event {
+                workspace::teardown_on_exit(app);
+            }
+        });
 }
