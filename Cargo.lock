@@ -929,7 +929,7 @@ checksum = "aa9a19cbb55df58761df49b23516a86d432839add4af60fc256da840f66ed35b"
 
 [[package]]
 name = "forge-app"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "forge-core",
  "serde",
@@ -946,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "forge-core"
-version = "0.0.6"
+version = "0.0.7"
 dependencies = [
  "blake3",
  "dunce",
