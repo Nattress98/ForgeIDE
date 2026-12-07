@@ -151,9 +151,15 @@ pub fn scan_repos(root: &Path) -> Vec<PathBuf> {
         if visited > SCAN_MAX_DIRS || found.len() >= SCAN_MAX_REPOS {
             break;
         }
-        if dir.join(".git").exists() {
-            found.push(dir);
-            continue;
+        // A real repo: `.git` is a file (worktree / submodule) or a directory with a HEAD.
+        // A leftover `.git` folder without one is not a repository; keep looking below it.
+        let dot_git = dir.join(".git");
+        if dot_git.is_file() || dot_git.join("HEAD").is_file() {
+            found.push(dir.clone());
+            // Only the workspace root itself is searched for repos nested inside a repo.
+            if depth > 0 {
+                continue;
+            }
         }
         if depth >= SCAN_MAX_DEPTH {
             continue;
@@ -185,9 +191,6 @@ pub fn discover_repos(root: &Path) -> Vec<PathBuf> {
     let own = repo_root(root).ok();
     if let Some(r) = &own {
         out.push(r.clone());
-        if path_key(r) == path_key(root) {
-            return out; // the workspace is itself a repo root
-        }
     }
     for p in scan_repos(root) {
         if !out.iter().any(|o| path_key(o) == path_key(&p)) {
@@ -563,7 +566,13 @@ mod tests {
     fn scan_finds_nested_repos_and_skips_noise() {
         let d = tempfile::tempdir().unwrap();
         let r = d.path();
-        let mk = |p: &str| std::fs::create_dir_all(r.join(p)).unwrap();
+        let mk = |p: &str| {
+            std::fs::create_dir_all(r.join(p)).unwrap();
+            if p.ends_with(".git") {
+                std::fs::write(r.join(p).join("HEAD"), "ref: refs/heads/main").unwrap();
+            }
+        };
+        std::fs::create_dir_all(r.join(".git/info")).unwrap(); // leftover, not a repo
         mk("a/.git");
         mk("a/inner/.git"); // inside a repo: not descended
         mk("group/b/.git");
@@ -585,8 +594,8 @@ mod tests {
             })
             .collect();
         assert_eq!(names, ["a", "group/b", "wt"]);
-        // A folder that is itself a repo yields just itself.
-        assert_eq!(scan_repos(&r.join("a")), [r.join("a")]);
+        // A folder that is itself a repo yields itself plus repos nested directly under it.
+        assert_eq!(scan_repos(&r.join("a")), [r.join("a"), r.join("a/inner")]);
     }
 
     #[test]

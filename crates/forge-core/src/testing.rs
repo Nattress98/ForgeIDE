@@ -354,7 +354,7 @@ pub struct TestRequest {
     pub target: PathBuf,
     /// Build configuration.
     pub configuration: String,
-    /// `FullyQualifiedName` of a single test (or class / namespace prefix).
+    /// `FullyQualifiedName` of a single test, or a class / namespace prefix ending in `.`.
     pub filter: Option<String>,
 }
 
@@ -388,7 +388,9 @@ pub fn test_args(request: &TestRequest, results_dir: &Path) -> Vec<OsString> {
     ];
     if let Some(f) = &request.filter {
         a.push("--filter".into());
-        a.push(format!("FullyQualifiedName={}", escape_filter_value(f)).into());
+        // A trailing dot is a class / namespace prefix: match by "contains".
+        let op = if f.ends_with('.') { '~' } else { '=' };
+        a.push(format!("FullyQualifiedName{op}{}", escape_filter_value(f)).into());
     }
     a
 }

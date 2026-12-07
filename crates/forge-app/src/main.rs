@@ -83,6 +83,7 @@ fn main() {
             buildrun::runnable_projects,
             buildrun::launch_profiles,
             testrun::test_discover,
+            testrun::test_list,
             testrun::test_start,
             terminal::term_open_shell,
             terminal::claude_open,

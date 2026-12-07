@@ -343,7 +343,9 @@ pub async fn headroom_stats(port: u16) -> Option<HeadroomStatsDto> {
 }
 
 /// Keystrokes from xterm.js. Claude input also feeds its interrupt detector.
-#[tauri::command]
+/// Off the main thread: a large paste blocks until the child reads it. The UI
+/// sends one write at a time, so order is preserved.
+#[tauri::command(async)]
 pub fn term_write(state: State<'_, TermState>, session: u64, data: String) -> Result<(), String> {
     let id = SessionId(session);
     if let Some(c) = state.claude.lock().map_err(|e| e.to_string())?.as_ref()

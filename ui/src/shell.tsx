@@ -33,6 +33,7 @@ export interface ShellActions {
   openWorkspace: (directory: boolean) => void;
   showPanel: (id: string) => void;
   saveActive: () => void;
+  saveAll: () => void;
   openPath: (path: string) => void;
   clearRecent: () => void;
   showShortcuts: () => void;
@@ -189,7 +190,8 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
         </Show>
         <IconButton icon="flask-conical" title="Run All Tests (Ctrl+R, A)" disabled={!!running()} onClick={() => void runAllTests()} />
         <span class="divider" />
-        <IconButton icon="save"title="Save (Ctrl+S)" onClick={props.actions.saveActive} />
+        <IconButton icon="save" title="Save (Ctrl+S)" onClick={props.actions.saveActive} />
+        <IconButton icon="save-all" title="Save All (Ctrl+Shift+S)" onClick={props.actions.saveAll} />
         <IconButton icon="search" title="Go to All: files, types, members (Ctrl+T)" onClick={() => props.actions.showPanel("goto")} />
         <IconButton icon="sun-moon" title="Toggle light/dark theme" onClick={toggleTheme} />
         <button class="claude-btn" onClick={() => props.actions.showPanel("claude")} title="Claude Code">

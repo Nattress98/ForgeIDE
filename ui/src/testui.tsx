@@ -1,5 +1,7 @@
 // Test discovery and execution UI (brief section 9): the Tests panel, backed by
 // `dotnet test` with TRX results parsed in Rust (crates/forge-core/src/testing.rs).
+// The tree (project > class > test) comes from a source scan (testscan.rs), so
+// tests are listed before they have run; run results are merged in by name.
 import { Channel, invoke } from "@tauri-apps/api/core";
 import { For, Show, createEffect, createSignal } from "solid-js";
 import { activateOutput, appendOutput, configuration, running, setRunning, stop } from "./buildui";
@@ -22,12 +24,22 @@ export interface TestResult {
   stackTrace: string | null;
   stdOut: string | null;
 }
+/** A test method found in the sources (not necessarily run yet). */
+interface TestCase {
+  fullyQualifiedName: string;
+  className: string;
+  method: string;
+  file: string;
+  line: number;
+}
 
 type TestRunEvent =
   | { type: "output"; line: string }
   | { type: "finished"; exitCode: number | null; cancelled: boolean; durationMs: number; results: TestResult[]; errors: string[] };
 
 const [projects, setProjects] = createSignal<TestProject[]>([]);
+/** Source-discovered tests by project path. */
+const [cases, setCases] = createSignal<Record<string, TestCase[]>>({});
 const [results, setResults] = createSignal<TestResult[]>([]);
 const [status, setStatus] = createSignal("");
 const [selected, setSelected] = createSignal<string | null>(null);
@@ -44,9 +56,18 @@ const sameName = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
 
 export async function refreshTests() {
   const root = getRoot();
-  if (!root) return setProjects([]);
+  if (!root) {
+    setCases({});
+    return setProjects([]);
+  }
   try {
-    setProjects(await invoke<TestProject[]>("test_discover", { root }));
+    const found = await invoke<TestProject[]>("test_discover", { root });
+    setProjects(found);
+    const lists = await Promise.all(
+      found.map((p) => invoke<TestCase[]>("test_list", { project: p.path }).catch(() => [] as TestCase[])),
+    );
+    if (getRoot() !== root) return;
+    setCases(Object.fromEntries(found.map((p, i) => [p.path, lists[i]])));
   } catch (e) {
     setStatus(`Test discovery failed: ${e}`);
   }
@@ -56,6 +77,7 @@ interface Run {
   target: string;
   /** Replace stored results for this assembly (project run), or for this test only (single test). */
   assembly?: string;
+  /** A test's fully qualified name, or a class prefix ending in "." */
   filter?: string;
 }
 
@@ -103,9 +125,11 @@ function runOne(run: Run, reset: boolean): Promise<boolean> {
 function merge(run: Run, fresh: TestResult[], reset: boolean) {
   setResults((prev) => {
     if (reset) return fresh;
-    if (run.filter && !run.assembly) {
+    const f = run.filter;
+    if (f && !run.assembly) {
       const gone = new Set(fresh.map((r) => r.fullyQualifiedName));
-      return prev.filter((r) => !gone.has(r.fullyQualifiedName)).concat(fresh);
+      const covered = (n: string) => gone.has(n) || n === f || (f.endsWith(".") && n.startsWith(f));
+      return prev.filter((r) => !covered(r.fullyQualifiedName)).concat(fresh);
     }
     const asm = new Set(fresh.map((r) => r.assembly.toLowerCase()));
     if (run.assembly) asm.add(run.assembly.toLowerCase());
@@ -126,6 +150,7 @@ async function runAll(targets: Run[], clear: boolean) {
   for (let i = 0; i < targets.length; i++) {
     if (!(await runOne(targets[i], false))) break;
   }
+  void refreshTests(); // pick up tests added or removed since the last scan
 }
 
 /** Run every test: the solution if one is open, else each test project in turn. */
@@ -139,8 +164,8 @@ export async function runAllTests() {
   );
 }
 export const runProject = (p: TestProject) => runAll([{ target: p.path, assembly: p.name }], false);
-export const runSingle = (p: TestProject, r: TestResult) =>
-  runAll([{ target: p.path, filter: r.fullyQualifiedName }], false);
+export const runSingle = (p: TestProject, fqn: string) => runAll([{ target: p.path, filter: fqn }], false);
+const runClass = (p: TestProject, cls: string) => runAll([{ target: p.path, filter: `${cls}.` }], false);
 
 const normPath = (p: string) => p.replace(/\\/g, "/").toLowerCase();
 /** Whether `path` is a discovered test project (xunit / nunit / mstest / Test.Sdk). Loads discovery lazily. */
@@ -161,17 +186,120 @@ export function initTests(root: () => string | undefined, solution: () => string
   showTests = show;
 }
 
-function projectOf(r: TestResult): TestProject | undefined {
-  return projects().find((p) => sameName(p.name, r.assembly));
-}
-
 /** Navigate to the failing line from the first stack frame with a source location. */
 function gotoFailure(r: TestResult) {
   const loc = firstLocation(r.stackTrace);
   if (loc) void openDocument(loc.file, { line: loc.line, column: 1 });
 }
 
-const glyph = { passed: "✔", failed: "✖", skipped: "○" } as const;
+// ------------------------------------------------------------------ tree
+
+type Outcome = TestResult["outcome"] | "none";
+/** One test method: discovered in source, reported by a run, or both. Theories have several results. */
+interface Leaf {
+  fqn: string;
+  cls: string;
+  method: string;
+  file?: string;
+  line?: number;
+  results: TestResult[];
+}
+interface ClassNode {
+  name: string;
+  tests: Leaf[];
+}
+interface Group {
+  name: string;
+  project?: TestProject;
+  classes: ClassNode[];
+  leaves: Leaf[];
+}
+
+function buildGroup(name: string, project: TestProject | undefined, found: TestCase[], res: TestResult[]): Group {
+  const leaves = new Map<string, Leaf>();
+  for (const c of found)
+    leaves.set(c.fullyQualifiedName, { fqn: c.fullyQualifiedName, cls: c.className, method: c.method, file: c.file, line: c.line, results: [] });
+  for (const r of res) {
+    const fqn = r.fullyQualifiedName;
+    let l = leaves.get(fqn);
+    if (!l) {
+      // Not seen in source (inherited or generated test): place it by its name.
+      const cut = fqn.lastIndexOf(".");
+      l = { fqn, cls: cut > 0 ? fqn.slice(0, cut) : "(no class)", method: cut > 0 ? fqn.slice(cut + 1) : fqn, results: [] };
+      leaves.set(fqn, l);
+    }
+    l.results.push(r);
+  }
+  const byClass = new Map<string, Leaf[]>();
+  for (const l of leaves.values()) byClass.set(l.cls, [...(byClass.get(l.cls) ?? []), l]);
+  const classes = [...byClass]
+    .map(([cls, tests]) => ({ name: cls, tests }))
+    .sort((a, b) => a.name.localeCompare(b.name));
+  return { name, project, classes, leaves: [...leaves.values()] };
+}
+
+function outcomeOf(l: Leaf): Outcome {
+  if (!l.results.length) return "none";
+  if (l.results.some((r) => r.outcome === "failed")) return "failed";
+  return l.results.some((r) => r.outcome === "passed") ? "passed" : "skipped";
+}
+function tally(leaves: Leaf[]) {
+  const c = { passed: 0, failed: 0, skipped: 0, none: 0, total: leaves.length, durationMs: 0 };
+  for (const l of leaves) {
+    c[outcomeOf(l)]++;
+    for (const r of l.results) c.durationMs += r.durationMs;
+  }
+  return c;
+}
+
+const glyph = { passed: "✔", failed: "✖", skipped: "○", none: "◇" } as const;
+const TITLE = { passed: "Passed", failed: "Failed", skipped: "Skipped", none: "Not run" } as const;
+
+function Tally(props: { leaves: Leaf[] }) {
+  const c = () => tally(props.leaves);
+  return (
+    <span class="test-meta">
+      <Show when={c().total > c().none} fallback={`${c().total}`}>
+        <span class="t-passed">{c().passed}</span>/<span class="t-failed">{c().failed}</span>/
+        <span class="t-skipped">{c().skipped}</span>
+        <Show when={c().none}>
+          /<span class="t-none">{c().none}</span>
+        </Show>{" "}
+        · {formatDuration(c().durationMs)}
+      </Show>
+    </span>
+  );
+}
+
+function Detail(props: { r: TestResult }) {
+  const r = props.r;
+  return (
+    <Show when={r.message || r.stackTrace || r.stdOut}>
+      <div class="test-detail">
+        <Show when={r.message}>
+          <pre class="test-message">{r.message}</pre>
+        </Show>
+        <Show when={r.stackTrace}>
+          <div class="test-stack">
+            <For each={parseStackTrace(r.stackTrace)}>
+              {(f) => (
+                <div
+                  class={`test-frame ${f.file ? "link" : ""}`}
+                  onClick={() => f.file && void openDocument(f.file, { line: f.line ?? 1, column: 1 })}
+                >
+                  {f.text}
+                </div>
+              )}
+            </For>
+          </div>
+        </Show>
+        <Show when={r.stdOut}>
+          <pre class="test-stdout">{r.stdOut}</pre>
+        </Show>
+      </div>
+    </Show>
+  );
+}
 
 export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
   // Re-discover when the workspace changes.
@@ -182,17 +310,27 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
     void refreshTests();
   });
 
-  const groups = () => {
+  const groups = (): Group[] => {
     const all = results();
-    const out: { name: string; project?: TestProject; tests: TestResult[] }[] = projects().map((p) => ({
-      name: p.name,
-      project: p,
-      tests: all.filter((r) => sameName(r.assembly, p.name)),
-    }));
+    const out = projects().map((p) =>
+      buildGroup(
+        p.name,
+        p,
+        cases()[p.path] ?? [],
+        all.filter((r) => sameName(r.assembly, p.name)),
+      ),
+    );
     // Results from assemblies that don't match a discovered project name.
     const known = new Set(projects().map((p) => p.name.toLowerCase()));
     for (const a of new Set(all.filter((r) => !known.has(r.assembly.toLowerCase())).map((r) => r.assembly)))
-      out.push({ name: a || "(unknown)", tests: all.filter((r) => r.assembly === a) });
+      out.push(
+        buildGroup(
+          a || "(unknown)",
+          undefined,
+          [],
+          all.filter((r) => r.assembly === a),
+        ),
+      );
     return out;
   };
   const toggle = (name: string) =>
@@ -201,7 +339,109 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
       n.has(name) ? n.delete(name) : n.add(name);
       return n;
     });
+  const select = (k: string) => setSelected(selected() === k ? null : k);
   const total = () => count(results());
+  const discovered = () => groups().reduce((n, g) => n + g.leaves.length, 0);
+
+  const leafRow = (g: Group, l: Leaf) => {
+    const k = `${g.name}|${l.fqn}`;
+    const o = outcomeOf(l);
+    const failed = l.results.find((r) => r.outcome === "failed");
+    return (
+      <>
+        <div
+          class={`test-row test-item ${o} ${selected() === k ? "sel" : ""}`}
+          title={`${l.fqn}${l.file ? "\nDouble-click to open the source" : ""}`}
+          onClick={() => {
+            select(k);
+            if (failed) gotoFailure(failed);
+          }}
+          onDblClick={() => l.file && void openDocument(l.file, { line: l.line ?? 1, column: 1 })}
+        >
+          <span class={`test-glyph t-${o}`} title={TITLE[o]}>
+            {glyph[o]}
+          </span>
+          <span class="test-name">{l.method}</span>
+          <Show when={l.results.length > 1}>
+            <span class="test-meta">{l.results.length} cases</span>
+          </Show>
+          <Show when={l.results.length}>
+            <span class="test-meta">{formatDuration(l.results.reduce((n, r) => n + r.durationMs, 0))}</span>
+          </Show>
+          <Show when={g.project}>
+            <button
+              class="test-run"
+              disabled={!!running()}
+              title="Run this test"
+              onClick={(e) => (e.stopPropagation(), void runSingle(g.project!, l.fqn))}
+            >
+              <Icon name="play" />
+            </button>
+          </Show>
+        </div>
+        <Show when={l.results.length === 1 && selected() === k}>
+          <Detail r={l.results[0]} />
+        </Show>
+        <Show when={l.results.length > 1}>
+          <For each={l.results}>
+            {(r) => (
+              <>
+                <div
+                  class={`test-row test-case ${r.outcome} ${selected() === key(r) ? "sel" : ""}`}
+                  title={r.name}
+                  onClick={() => {
+                    select(key(r));
+                    if (r.outcome === "failed") gotoFailure(r);
+                  }}
+                >
+                  <span class={`test-glyph t-${r.outcome}`} title={TITLE[r.outcome]}>
+                    {glyph[r.outcome]}
+                  </span>
+                  <span class="test-name">{shortName(r.name, r.fullyQualifiedName)}</span>
+                  <span class="test-meta">{formatDuration(r.durationMs)}</span>
+                </div>
+                <Show when={selected() === key(r)}>
+                  <Detail r={r} />
+                </Show>
+              </>
+            )}
+          </For>
+        </Show>
+      </>
+    );
+  };
+
+  const classRows = (g: Group, c: ClassNode) => {
+    const k = `${g.name}|${c.name}`;
+    const cut = c.name.lastIndexOf(".");
+    return (
+      <>
+        <div class="test-row test-class" title={c.name} onClick={() => toggle(k)}>
+          <Icon name={collapsed().has(k) ? "chevron-right" : "chevron-down"} class="small" />
+          <span class="test-name">
+            {c.name.slice(cut + 1)}
+            <Show when={cut > 0}>
+              <span class="test-ns"> {c.name.slice(0, cut)}</span>
+            </Show>
+          </span>
+          <Tally leaves={c.tests} />
+          <Show when={g.project}>
+            <button
+              class="test-run"
+              disabled={!!running()}
+              title="Run this class's tests"
+              onClick={(e) => (e.stopPropagation(), void runClass(g.project!, c.name))}
+            >
+              <Icon name="play" />
+            </button>
+          </Show>
+        </div>
+        <Show when={!collapsed().has(k)}>
+          <For each={c.tests}>{(l) => leafRow(g, l)}</For>
+        </Show>
+      </>
+    );
+  };
 
   return (
     <div class="tests">
@@ -212,7 +452,7 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
         <button class="tests-btn" disabled={!testRunning()} onClick={stop} title="Cancel test run (Shift+F5)">
           <Icon name="square" /> Stop
         </button>
-        <button class="tests-btn" disabled={testRunning()} onClick={() => void refreshTests()} title="Rediscover test projects">
+        <button class="tests-btn" disabled={testRunning()} onClick={() => void refreshTests()} title="Rediscover test projects and tests">
           <Icon name="refresh-cw" />
         </button>
         <Show when={testRunning()}>
@@ -223,8 +463,12 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
         <Show when={!testRunning() && total().total > 0}>
           <span class="tests-summary">
             <span class="t-passed">✔ {total().passed}</span> <span class="t-failed">✖ {total().failed}</span>{" "}
-            <span class="t-skipped">○ {total().skipped}</span> · {total().total} tests · {formatDuration(total().durationMs)}
+            <span class="t-skipped">○ {total().skipped}</span> · {total().total} run of {discovered()} ·{" "}
+            {formatDuration(total().durationMs)}
           </span>
+        </Show>
+        <Show when={!testRunning() && total().total === 0 && discovered() > 0 && !status()}>
+          <span class="tests-summary">{discovered()} tests · none run yet</span>
         </Show>
         <Show when={status() && !testRunning()}>
           <span class="tests-summary t-skipped">{status()}</span>
@@ -233,91 +477,34 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
       <div class="tests-body">
         <Show when={groups().length} fallback={<div class="placeholder">No test projects found in this workspace.</div>}>
           <For each={groups()}>
-            {(g) => {
-              const c = () => count(g.tests);
-              return (
-                <>
-                  <div class="test-row test-project" onClick={() => toggle(g.name)}>
-                    <Icon name={collapsed().has(g.name) ? "chevron-right" : "chevron-down"} class="small" />
-                    <span class="test-name">{g.name}</span>
-                    <span class="test-meta">{g.project?.frameworks.join(", ")}</span>
-                    <Show when={g.tests.length}>
-                      <span class="test-meta">
-                        <span class="t-passed">{c().passed}</span>/<span class="t-failed">{c().failed}</span>/
-                        <span class="t-skipped">{c().skipped}</span> · {formatDuration(c().durationMs)}
-                      </span>
-                    </Show>
-                    <Show when={g.project}>
-                      <button
-                        class="test-run"
-                        disabled={!!running()}
-                        title="Run this project's tests"
-                        onClick={(e) => (e.stopPropagation(), void runProject(g.project!))}
-                      >
-                        <Icon name="play" />
-                      </button>
-                    </Show>
-                  </div>
-                  <Show when={!collapsed().has(g.name)}>
-                    <Show when={!g.tests.length}>
-                      <div class="test-row test-empty">Not run yet.</div>
-                    </Show>
-                    <For each={g.tests}>
-                      {(r) => (
-                        <>
-                          <div
-                            class={`test-row test-item ${r.outcome} ${selected() === key(r) ? "sel" : ""}`}
-                            title={r.fullyQualifiedName}
-                            onClick={() => {
-                              setSelected(selected() === key(r) ? null : key(r));
-                              if (r.outcome === "failed") gotoFailure(r);
-                            }}
-                          >
-                            <span class={`test-glyph t-${r.outcome}`}>{glyph[r.outcome]}</span>
-                            <span class="test-name">{shortName(r.name, r.fullyQualifiedName)}</span>
-                            <span class="test-meta">{formatDuration(r.durationMs)}</span>
-                            <Show when={projectOf(r)}>
-                              <button
-                                class="test-run"
-                                disabled={!!running()}
-                                title="Run this test"
-                                onClick={(e) => (e.stopPropagation(), void runSingle(projectOf(r)!, r))}
-                              >
-                                <Icon name="play" />
-                              </button>
-                            </Show>
-                          </div>
-                          <Show when={selected() === key(r) && (r.message || r.stackTrace || r.stdOut)}>
-                            <div class="test-detail">
-                              <Show when={r.message}>
-                                <pre class="test-message">{r.message}</pre>
-                              </Show>
-                              <Show when={r.stackTrace}>
-                                <div class="test-stack">
-                                  <For each={parseStackTrace(r.stackTrace)}>
-                                    {(f) => (
-                                      <div
-                                        class={`test-frame ${f.file ? "link" : ""}`}
-                                        onClick={() => f.file && void openDocument(f.file, { line: f.line ?? 1, column: 1 })}
-                                      >
-                                        {f.text}
-                                      </div>
-                                    )}
-                                  </For>
-                                </div>
-                              </Show>
-                              <Show when={r.stdOut}>
-                                <pre class="test-stdout">{r.stdOut}</pre>
-                              </Show>
-                            </div>
-                          </Show>
-                        </>
-                      )}
-                    </For>
+            {(g) => (
+              <>
+                <div class="test-row test-project" onClick={() => toggle(g.name)}>
+                  <Icon name={collapsed().has(g.name) ? "chevron-right" : "chevron-down"} class="small" />
+                  <span class="test-name">{g.name}</span>
+                  <span class="test-meta">{g.project?.frameworks.join(", ")}</span>
+                  <Show when={g.leaves.length}>
+                    <Tally leaves={g.leaves} />
                   </Show>
-                </>
-              );
-            }}
+                  <Show when={g.project}>
+                    <button
+                      class="test-run"
+                      disabled={!!running()}
+                      title="Run this project's tests"
+                      onClick={(e) => (e.stopPropagation(), void runProject(g.project!))}
+                    >
+                      <Icon name="play" />
+                    </button>
+                  </Show>
+                </div>
+                <Show when={!collapsed().has(g.name)}>
+                  <Show when={!g.leaves.length}>
+                    <div class="test-row test-empty">No tests found in the sources. Run the project to list them.</div>
+                  </Show>
+                  <For each={g.classes}>{(c) => classRows(g, c)}</For>
+                </Show>
+              </>
+            )}
           </For>
         </Show>
       </div>

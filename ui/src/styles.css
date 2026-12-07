@@ -1667,8 +1667,21 @@ html[data-theme="light"] body {
 .test-row.sel {
   background: var(--bg-elev);
 }
+.test-class {
+  padding-left: 22px;
+}
 .test-item {
-  padding-left: 28px;
+  padding-left: 44px;
+}
+.test-case {
+  padding-left: 66px;
+}
+.test-ns,
+.t-none {
+  color: var(--fg-dim);
+}
+.test-ns {
+  font-size: 0.9em;
 }
 .test-project {
   font-weight: 600;

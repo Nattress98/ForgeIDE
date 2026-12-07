@@ -39,6 +39,16 @@ pub async fn test_discover(root: String) -> Result<Vec<TestProject>, String> {
         .map_err(|e| e.to_string())
 }
 
+/// Tests found in a project's sources (no build needed).
+#[tauri::command]
+pub async fn test_list(project: String) -> Result<Vec<forge_core::testscan::TestCase>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        forge_core::testscan::list_tests(&PathBuf::from(project))
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Start `dotnet test` on a solution or test project; returns the cancel id.
 #[tauri::command]
 pub fn test_start(

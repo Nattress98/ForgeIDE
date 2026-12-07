@@ -124,10 +124,39 @@ export function dataChannel(term: Terminal) {
 
 /** Keystrokes -> PTY, and keep the PTY size equal to the fitted size. */
 export function wire(term: Terminal, fit: FitAddon, host: HTMLElement, session: () => number | null) {
-  const input = term.onData((data) => {
-    const s = session();
-    if (s !== null) void invoke("term_write", { session: s, data });
-  });
+  // One write in flight at a time: keeps input in order (the command runs off the
+  // main thread) and coalesces whatever arrives meanwhile into a single call.
+  let pending = "";
+  let writing = false;
+  const send = async (data: string) => {
+    pending += data;
+    if (writing) return;
+    writing = true;
+    try {
+      while (pending) {
+        const s = session();
+        const chunk = pending;
+        pending = "";
+        if (s !== null) await invoke("term_write", { session: s, data: chunk }).catch(() => undefined);
+      }
+    } finally {
+      writing = false;
+    }
+  };
+  const input = term.onData((data) => void send(data));
+  // Ctrl+V: let the webview paste (xterm then sends the text as one bracketed paste)
+  // instead of sending ^V, which makes Claude shell out to read the clipboard itself.
+  term.attachCustomKeyEventHandler(
+    (e) => !(e.type === "keydown" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "v"),
+  );
+  // No text on the clipboard (an image): forward ^V so Claude can still attach it.
+  const onPaste = (e: ClipboardEvent) => {
+    if (e.clipboardData?.getData("text/plain")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    void send("\x16");
+  };
+  host.addEventListener("paste", onPaste, true);
   /** Fit to the host (only when it is actually laid out) and tell the PTY.
    * Returns false while the host is hidden or detached. */
   const sync = () => {
@@ -144,6 +173,7 @@ export function wire(term: Terminal, fit: FitAddon, host: HTMLElement, session: 
     dispose() {
       ro.disconnect();
       input.dispose();
+      host.removeEventListener("paste", onPaste, true);
     },
   };
 }
@@ -178,6 +208,50 @@ export function shellPanel(): IContentRenderer {
   let term: Terminal | undefined;
   let offTheme: (() => void) | undefined;
   let activeSub: { dispose(): void } | undefined;
+  /** Workspace folder the shell was last put in. */
+  let cwd: string | undefined;
+  let opening = false;
+  /** Start a shell in the workspace folder (the app's own folder when none is open). */
+  const start = async () => {
+    const t = term;
+    if (!t || opening || disposed) return;
+    opening = true;
+    try {
+      const root = workspaceRoot();
+      const r = await invoke<{ session: number; attachment: number }>("term_open_shell", {
+        cwd: root ?? ".",
+        cols: t.cols,
+        rows: t.rows,
+        onData: dataChannel(t),
+      });
+      if (disposed) {
+        void invoke("term_close", { session: r.session });
+        return;
+      }
+      session = r.session;
+      cwd = root;
+      ctl?.sync(); // the host may have been resized/hidden while the shell started
+    } catch (e) {
+      t.write(`\r\n\x1b[31mCould not start shell: ${e}\x1b[0m\r\n`);
+    } finally {
+      opening = false;
+    }
+    follow(); // the workspace may have changed while the shell started
+  };
+  // Follow the workspace: when a folder or solution is opened, replace the shell
+  // with a fresh one started in that folder.
+  const follow = () => {
+    const root = workspaceRoot();
+    if (session === null || opening || !root || root === cwd) return;
+    void invoke("term_close", { session });
+    session = null;
+    term?.reset();
+    void start();
+  };
+  const stopFollow = createRoot((dispose) => {
+    createEffect(() => (workspaceRoot(), follow()));
+    return dispose;
+  });
   return {
     element,
     init(params) {
@@ -189,26 +263,12 @@ export function shellPanel(): IContentRenderer {
         offTheme = made.offTheme;
         ctl = wire(made.term, made.fit, host, () => session);
         ctl.sync();
-        try {
-          const r = await invoke<{ session: number; attachment: number }>("term_open_shell", {
-            cwd: workspaceRoot() ?? ".",
-            cols: made.term.cols,
-            rows: made.term.rows,
-            onData: dataChannel(made.term),
-          });
-          if (disposed) {
-            void invoke("term_close", { session: r.session });
-            return;
-          }
-          session = r.session;
-          ctl.sync(); // the host may have been resized/hidden while the shell started
-        } catch (e) {
-          made.term.write(`\r\n\x1b[31mCould not start shell: ${e}\x1b[0m\r\n`);
-        }
+        await start();
       });
     },
     dispose() {
       disposed = true;
+      stopFollow();
       activeSub?.dispose();
       ctl?.dispose();
       offTheme?.();

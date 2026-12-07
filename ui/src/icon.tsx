@@ -27,6 +27,7 @@ import loader from "lucide-static/icons/loader-circle.svg?raw";
 import pkg from "lucide-static/icons/package.svg?raw";
 import play from "lucide-static/icons/play.svg?raw";
 import save from "lucide-static/icons/save.svg?raw";
+import saveAll from "lucide-static/icons/save-all.svg?raw";
 import scrollText from "lucide-static/icons/scroll-text.svg?raw";
 import search from "lucide-static/icons/search.svg?raw";
 import settings from "lucide-static/icons/settings.svg?raw";
@@ -71,6 +72,7 @@ const ICONS = {
   package: pkg,
   play,
   save,
+  "save-all": saveAll,
   "scroll-text": scrollText,
   search,
   settings,

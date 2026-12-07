@@ -12,7 +12,7 @@ import { StandaloneServices } from "monaco-esm/editor/standalone/browser/standal
 // @ts-expect-error internal Monaco module (debug probe for e2e tests only)
 import { IStandaloneThemeService } from "monaco-esm/editor/standalone/common/standaloneTheme.js";
 import { mark, maybeRunMeasurement, reportReady } from "./perf";
-import { activeInfo, closeAllDocuments, documentComponents, documentTabs, documentsTestApi, initDocuments, openDocument, openPaths } from "./documents";
+import { activeInfo, closeAllDocuments, documentComponents, documentTabs, documentsTestApi, initDocuments, openDocument, openPaths, saveAllDocuments } from "./documents";
 import { Explorer } from "./explorer";
 import { ipc, type Workspace } from "./ipc";
 import {
@@ -341,6 +341,7 @@ const actions: ShellActions = {
     const p = activeInfo()?.path;
     if (p) void documentsTestApi.save(p);
   },
+  saveAll: () => void saveAllDocuments(),
 };
 
 refreshRecents();
@@ -490,6 +491,7 @@ for (const [keys, title] of [
   ["Ctrl+Shift+F", "Find in Files"],
   ["Ctrl+Shift+H", "Replace in Files"],
   ["Ctrl+S", "Save"],
+  ["Ctrl+Shift+S", "Save All"],
   ["Ctrl+K, Ctrl+S", "Keyboard Shortcuts"],
   ["Ctrl+R, A", "Run All Tests"],
 ])
@@ -534,6 +536,9 @@ window.addEventListener(
     const handled = () => (e.preventDefault(), e.stopPropagation());
     if (handleDebugKey(e, startupProject())) {
       handled();
+    } else if (ctrl && e.shiftKey && !e.altKey && key === "s") {
+      handled();
+      void saveAllDocuments();
     } else if (ctrl && e.shiftKey && key === "b" && buildTarget) {
       handled();
       void startBuild(buildTarget);

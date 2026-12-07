@@ -101,6 +101,23 @@ function onUserEdit(doc: OpenDoc, e: monaco.editor.IModelContentChangedEvent) {
     console.warn(`doc ${doc.id} resync after: ${err}`);
     return enqueue(doc, () => ipc.docSetText(doc.id, doc.model.getValue()));
   });
+  // Edits to a file with no tab (a rename or code action touching closed files) are
+  // written straight to disk, as Visual Studio does; open files stay unsaved.
+  if (!hasTab(doc) && !autoSave.has(doc.id)) {
+    autoSave.add(doc.id);
+    setTimeout(() => {
+      autoSave.delete(doc.id);
+      if (doc.dirty && !hasTab(doc) && docs.get(doc.id) === doc) void saveDocument(doc).catch(console.warn);
+    }, 0);
+  }
+}
+
+const autoSave = new Set<number>();
+const hasTab = (doc: OpenDoc) => dock.panels.some((p) => p.id === panelId(doc.id) || p.id === `diff:${doc.id}` || p.id === `diff:git:${doc.id}`);
+
+/** Save every document with unsaved changes (Ctrl+Shift+S). */
+export async function saveAllDocuments(): Promise<void> {
+  await Promise.all([...docs.values()].filter((d) => d.dirty).map((d) => saveDocument(d).catch(console.warn)));
 }
 
 export async function saveDocument(doc: OpenDoc): Promise<void> {

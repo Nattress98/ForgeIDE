@@ -31,6 +31,7 @@ pub mod scaffold;
 pub mod solution;
 pub mod term;
 pub mod testing;
+pub mod testscan;
 pub mod textsearch;
 pub mod toolchain;
 pub mod tsls;
