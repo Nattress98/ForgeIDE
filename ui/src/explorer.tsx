@@ -11,6 +11,7 @@ import { activeInfo, openDocument } from "./documents";
 import { setStartupProject, startupProject } from "./buildui";
 import { iconFor } from "./icons";
 import { Icon } from "./icon";
+import { RecentList, type RecentEntry } from "./shell";
 import { gitLetters } from "./gitpanel";
 import { addExistingProject, hideFromProjects, openNewProject, openNuget, showContextMenu, type MenuItem } from "./projects";
 import { toast } from "./commands";
@@ -310,7 +311,13 @@ function SearchResults(props: { root: string; query: string }) {
   );
 }
 
-export function Explorer(props: { workspace: Accessor<Workspace | undefined>; status: Accessor<string>; onOpen: (dir: boolean) => void }) {
+export function Explorer(props: {
+  workspace: Accessor<Workspace | undefined>;
+  status: Accessor<string>;
+  onOpen: (dir: boolean) => void;
+  recents: Accessor<RecentEntry[]>;
+  onOpenPath: (path: string) => void;
+}) {
   const [query, setQuery] = createSignal("");
   return (
     <div class="explorer">
@@ -325,6 +332,7 @@ export function Explorer(props: { workspace: Accessor<Workspace | undefined>; st
               Open Solution…
             </button>
             <button onClick={() => props.onOpen(true)}>Open Folder…</button>
+            <RecentList recents={props.recents} onOpen={props.onOpenPath} />
           </div>
         }
       >

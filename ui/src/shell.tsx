@@ -25,6 +25,7 @@ import { lspConsent, lspStatus, setLspStatus, tsConsent, tsStatus } from "./lsp"
 import { Icon, type IconName } from "./icon";
 import { runAllTests } from "./testui";
 import { gitRepoName, gitStatus } from "./gitpanel";
+import { canBack, canForward, navigateBackward, navigateForward } from "./navhistory";
 
 const base = (p: string | null | undefined) => (p ? (p.split(/[\\/]/).pop() ?? p) : "");
 const stem = (p: string | null | undefined) => base(p).replace(/\.(sln|slnx|csproj|vbproj|fsproj)$/i, "");
@@ -49,6 +50,26 @@ export interface ShellActions {
 export interface RecentEntry {
   path: string;
   kind: "solution" | "folder";
+}
+
+/** Recently opened solutions/folders (empty Solution Explorer, start page). */
+export function RecentList(props: { recents: Accessor<RecentEntry[]>; onOpen: (path: string) => void }) {
+  return (
+    <Show when={props.recents().length > 0}>
+      <div class="recent-list">
+        <div class="recent-title">Recent</div>
+        <For each={props.recents()}>
+          {(r) => (
+            <div class="recent-item" title={r.path} onClick={() => props.onOpen(r.path)}>
+              <Icon name={r.kind === "solution" ? "layers" : "folder-open"} />
+              <span class="recent-name">{base(r.path)}</span>
+              <span class="recent-path">{r.path}</span>
+            </div>
+          )}
+        </For>
+      </div>
+    </Show>
+  );
 }
 
 /** Full-window loading bar shown while a workspace is being switched. */
@@ -143,6 +164,8 @@ export function TopBar(props: { workspace: Accessor<Workspace | undefined>; stat
         </Show>
       </div>
       <div class="topbar-center">
+        <IconButton icon="arrow-left" title="Navigate Backward (Ctrl+-)" disabled={!canBack()} onClick={navigateBackward} />
+        <IconButton icon="arrow-right" title="Navigate Forward (Ctrl+Shift+-)" disabled={!canForward()} onClick={navigateForward} />
         <button
           class="build-btn"
           disabled={!buildTarget() || !!running()}

@@ -3,6 +3,8 @@
 import arrowDownToLine from "lucide-static/icons/arrow-down-to-line.svg?raw";
 import arrowDown from "lucide-static/icons/arrow-down.svg?raw";
 import arrowUp from "lucide-static/icons/arrow-up.svg?raw";
+import arrowLeft from "lucide-static/icons/arrow-left.svg?raw";
+import arrowRight from "lucide-static/icons/arrow-right.svg?raw";
 import minus from "lucide-static/icons/minus.svg?raw";
 import plus from "lucide-static/icons/plus.svg?raw";
 import refreshCw from "lucide-static/icons/refresh-cw.svg?raw";
@@ -49,6 +51,8 @@ const ICONS = {
   "arrow-up-from-line": arrowUpFromLine,
   "arrow-down": arrowDown,
   "arrow-up": arrowUp,
+  "arrow-left": arrowLeft,
+  "arrow-right": arrowRight,
   minus,
   plus,
   "refresh-cw": refreshCw,

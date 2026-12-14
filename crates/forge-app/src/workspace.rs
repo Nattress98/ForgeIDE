@@ -490,8 +490,90 @@ pub fn teardown_on_exit(app: &AppHandle) {
     teardown(app, false);
 }
 
+/// Bumped per workspace open/teardown; a HEAD watcher exits once it is stale.
+static HEAD_WATCH: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// `HEAD` files of every git repo the workspace touches: the repo enclosing
+/// `root` (if any) plus repos nested below it. Worktrees/submodules (`.git`
+/// file with `gitdir:`) are followed.
+fn git_head_files(root: &Path) -> Vec<PathBuf> {
+    fn head_of(repo: &Path) -> Option<PathBuf> {
+        let dot = repo.join(".git");
+        if dot.is_dir() {
+            return Some(dot.join("HEAD")).filter(|h| h.is_file());
+        }
+        let text = std::fs::read_to_string(&dot).ok()?;
+        let dir = text.trim().strip_prefix("gitdir:")?.trim();
+        let dir = repo.join(dir); // absolute stays absolute
+        Some(dir.join("HEAD")).filter(|h| h.is_file())
+    }
+    let mut repos: Vec<PathBuf> = root
+        .ancestors()
+        .skip(1)
+        .find(|a| a.join(".git").exists())
+        .map(Path::to_path_buf)
+        .into_iter()
+        .collect();
+    repos.extend(forge_core::git::scan_repos(root));
+    let mut heads: Vec<PathBuf> = repos.iter().filter_map(|r| head_of(r)).collect();
+    heads.sort();
+    heads.dedup();
+    heads
+}
+
+/// Watch git `HEAD` for branch switches (from Forge, a terminal, or another
+/// IDE). A checkout can add/remove many files and projects at once; Windows
+/// file-watch buffers overflow on large switches and per-file events don't
+/// add projects to Roslyn's workspace, so new classes went unresolved. On a
+/// switch, re-discover the workspace and restart the language server so it
+/// loads the branch's projects and files from scratch.
+fn watch_git_head(app: AppHandle, opened: PathBuf, root: PathBuf) {
+    use std::sync::atomic::Ordering;
+    use std::time::Duration;
+    let id = HEAD_WATCH.fetch_add(1, Ordering::SeqCst) + 1;
+    std::thread::spawn(move || {
+        let heads = git_head_files(&root);
+        if heads.is_empty() {
+            return;
+        }
+        let read = || -> Vec<Option<String>> {
+            heads
+                .iter()
+                .map(|h| std::fs::read_to_string(h).ok().map(|s| s.trim().to_owned()))
+                .collect()
+        };
+        let mut last = read();
+        loop {
+            std::thread::sleep(Duration::from_secs(2));
+            if HEAD_WATCH.load(Ordering::SeqCst) != id {
+                return;
+            }
+            let now = read();
+            // A missing HEAD is a transient lock/rename mid-checkout; wait.
+            if now == last || now.iter().any(Option::is_none) {
+                continue;
+            }
+            // Let the rest of the checkout (and any rebase/stash steps) settle.
+            std::thread::sleep(Duration::from_millis(1500));
+            if HEAD_WATCH.load(Ordering::SeqCst) != id {
+                return;
+            }
+            last = read();
+            reload_language_server(&app, &opened);
+        }
+    });
+}
+
+/// Re-discover solutions/projects for `opened` and restart the C# server.
+fn reload_language_server(app: &AppHandle, opened: &Path) {
+    let Ok(l) = load(opened, toolchain()) else { return };
+    crate::lsp::stop(app);
+    crate::lsp::workspace_opened(app, &l.root, l.solutions, l.projects);
+}
+
 fn teardown(app: &AppHandle, wait_build_servers: bool) {
     use std::sync::atomic::Ordering;
+    HEAD_WATCH.fetch_add(1, Ordering::SeqCst);
     crate::terminal::shutdown_claude(app);
     app.state::<crate::buildrun::ProcState>().cancel_all();
     app.state::<crate::debug::DebugState>().stop_now();
@@ -555,6 +637,7 @@ pub async fn open_workspace(
     crate::recent::add(&app, &p);
     docs::watch_root(&app, &state, &root)?;
     crate::lsp::workspace_opened(&app, &root, solutions, projects);
+    watch_git_head(app.clone(), p.clone(), root.clone());
     Ok(WorkspaceDto {
         root: root.display().to_string(),
         solution: solution.map(|s| s.display().to_string()),

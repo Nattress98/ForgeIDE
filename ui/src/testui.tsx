@@ -333,6 +333,27 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
       );
     return out;
   };
+  // Search: every space-separated term must appear in the test's full name
+  // (namespace.class.method) or one of its case names; case-insensitive.
+  const [query, setQuery] = createSignal("");
+  const terms = () => query().toLowerCase().split(/\s+/).filter(Boolean);
+  const matches = (l: Leaf) => {
+    const hay = [l.fqn, ...l.results.map((r) => r.name)].join("\n").toLowerCase();
+    return terms().every((t) => hay.includes(t));
+  };
+  const shown = (): Group[] => {
+    if (!terms().length) return groups();
+    return groups()
+      .map((g) => {
+        const classes = g.classes
+          .map((c) => ({ ...c, tests: c.tests.filter(matches) }))
+          .filter((c) => c.tests.length);
+        return { ...g, classes, leaves: classes.flatMap((c) => c.tests) };
+      })
+      .filter((g) => g.leaves.length);
+  };
+  // While searching, show every match (ignore collapsed nodes).
+  const isCollapsed = (k: string) => !terms().length && collapsed().has(k);
   const toggle = (name: string) =>
     setCollapsed((s) => {
       const n = new Set(s);
@@ -417,7 +438,7 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
     return (
       <>
         <div class="test-row test-class" title={c.name} onClick={() => toggle(k)}>
-          <Icon name={collapsed().has(k) ? "chevron-right" : "chevron-down"} class="small" />
+          <Icon name={isCollapsed(k) ? "chevron-right" : "chevron-down"} class="small" />
           <span class="test-name">
             {c.name.slice(cut + 1)}
             <Show when={cut > 0}>
@@ -436,7 +457,7 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
             </button>
           </Show>
         </div>
-        <Show when={!collapsed().has(k)}>
+        <Show when={!isCollapsed(k)}>
           <For each={c.tests}>{(l) => leafRow(g, l)}</For>
         </Show>
       </>
@@ -474,13 +495,34 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
           <span class="tests-summary t-skipped">{status()}</span>
         </Show>
       </div>
+      <div class="explorer-search tests-search">
+        <Icon name="search" />
+        <input
+          placeholder="Search tests"
+          value={query()}
+          onInput={(e) => setQuery(e.currentTarget.value)}
+          onKeyDown={(e) => e.key === "Escape" && setQuery("")}
+        />
+        <Show when={query()}>
+          <button class="tests-search-clear" title="Clear search (Esc)" onClick={() => setQuery("")}>
+            <Icon name="x" />
+          </button>
+        </Show>
+      </div>
       <div class="tests-body">
-        <Show when={groups().length} fallback={<div class="placeholder">No test projects found in this workspace.</div>}>
-          <For each={groups()}>
+        <Show
+          when={shown().length}
+          fallback={
+            <div class="placeholder">
+              {terms().length && groups().length ? `No tests match "${query()}".` : "No test projects found in this workspace."}
+            </div>
+          }
+        >
+          <For each={shown()}>
             {(g) => (
               <>
                 <div class="test-row test-project" onClick={() => toggle(g.name)}>
-                  <Icon name={collapsed().has(g.name) ? "chevron-right" : "chevron-down"} class="small" />
+                  <Icon name={isCollapsed(g.name) ? "chevron-right" : "chevron-down"} class="small" />
                   <span class="test-name">{g.name}</span>
                   <span class="test-meta">{g.project?.frameworks.join(", ")}</span>
                   <Show when={g.leaves.length}>
@@ -497,7 +539,7 @@ export function TestsPanel(props: { workspaceKey: () => string | undefined }) {
                     </button>
                   </Show>
                 </div>
-                <Show when={!collapsed().has(g.name)}>
+                <Show when={!isCollapsed(g.name)}>
                   <Show when={!g.leaves.length}>
                     <div class="test-row test-empty">No tests found in the sources. Run the project to list them.</div>
                   </Show>

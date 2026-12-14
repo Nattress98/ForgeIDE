@@ -29,9 +29,10 @@ import {
 } from "./buildui";
 import { CallStackPanel, LocalsPanel, WatchPanel, debugTestApi, handleDebugKey, initDebug } from "./debugui";
 import { claudePanel, setTerminalWorkspace, shellPanel } from "./terminal";
-import { ActivityBar, LoadingOverlay, LspConsentBar, StatusBar, TopBar, type RecentEntry, type ShellActions } from "./shell";
+import { ActivityBar, LoadingOverlay, LspConsentBar, RecentList, StatusBar, TopBar, type RecentEntry, type ShellActions } from "./shell";
 import { cleanupDocument, initLsp, lspConsent, lspDebug, lspStatus } from "./lsp";
 import { initEditorCommands, registerShortcut, renameAtCaret } from "./commands";
+import { clearNavHistory, initNavHistory } from "./navhistory";
 import { initPlacement, kindOf, placementFor } from "./placement";
 import { initShortcuts, openShortcuts } from "./shortcuts";
 import { initGoTo, openGoTo } from "./goto";
@@ -139,6 +140,7 @@ function resetLayout() {
 async function loadWorkspace(path: string) {
   // Tabs from the previous workspace don't belong to the new one.
   if (workspace() && !(await closeAllDocuments())) return workspace();
+  clearNavHistory();
   setStatus(`Loading ${path}…`);
   setLoading(`Opening ${path}…`);
   // The Claude session belongs to the old workspace; the core stops it, and
@@ -213,6 +215,7 @@ function StartPage() {
           <Icon name="plus" /> New project
         </button>
       </div>
+      <RecentList recents={recents} onOpen={(p) => void loadWorkspace(p).catch(() => {})} />
       <div class="start-keys">
         <div><kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>B</kbd> Build</div>
         <div><kbd>Ctrl</kbd>+<kbd>F5</kbd> Run startup project</div>
@@ -363,7 +366,15 @@ api = createDockview(document.getElementById("dock")!, {
       case "welcome":
         return welcomePanel();
       case "solution":
-        return solidPanel(() => <Explorer workspace={workspace} status={status} onOpen={(d) => void pickWorkspace(d)} />);
+        return solidPanel(() => (
+          <Explorer
+            workspace={workspace}
+            status={status}
+            onOpen={(d) => void pickWorkspace(d)}
+            recents={recents}
+            onOpenPath={(p) => void loadWorkspace(p).catch(() => {})}
+          />
+        ));
       case "git":
         return solidPanel(() => <GitPanel workspace={workspace} />);
       case "terminal":
@@ -399,6 +410,7 @@ initShortcuts();
 initDocuments(api);
 initLsp();
 initEditorCommands();
+initNavHistory();
 initGoTo(() => workspace()?.root);
 initProjects({
   workspace,
