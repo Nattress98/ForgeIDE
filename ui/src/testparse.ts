@@ -53,6 +53,59 @@ export function count(results: { outcome: "passed" | "failed" | "skipped"; durat
   return c;
 }
 
+export interface ProgressLine {
+  outcome: "passed" | "failed" | "skipped";
+  /** Test display name as the console logger prints it (may include theory args). */
+  name: string;
+  durationMs: number;
+}
+
+// Console logger (verbosity=normal): "  Passed Ns.Class.Method [12 ms]", "  Failed Name [< 1 ms]",
+// "  Skipped Name". The summary line "Passed!  - Failed: ..." has "!" and does not match.
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-9;]*m/g;
+const PROGRESS = /^\s{1,8}(Passed|Failed|Skipped)\s+(\S.*?)(?:\s+\[([^\]]*)\])?\s*$/;
+
+function parseBracketDuration(s: string | undefined): number {
+  if (!s) return 0;
+  let ms = 0;
+  for (const m of s.matchAll(/(\d+(?:[.,]\d+)?)\s*(ms|s|m|h|µs|us)\b/g)) {
+    const v = parseFloat(m[1].replace(",", "."));
+    ms += m[2] === "ms" ? v : m[2] === "s" ? v * 1000 : m[2] === "m" ? v * 60000 : m[2] === "h" ? v * 3600000 : v / 1000;
+  }
+  return Math.round(ms);
+}
+
+/** One per-test progress line from `dotnet test`, or null for any other output. */
+export function parseProgressLine(line: string): ProgressLine | null {
+  const m = PROGRESS.exec(line.replace(ANSI, "").replace(/\r$/, ""));
+  if (!m) return null;
+  return { outcome: m[1].toLowerCase() as ProgressLine["outcome"], name: m[2], durationMs: parseBracketDuration(m[3]) };
+}
+
+/** A test's name without theory arguments: "Ns.C.M(a: 1)" -> "Ns.C.M". */
+export const baseName = (name: string) => {
+  const i = name.indexOf("(");
+  return (i > 0 ? name.slice(0, i) : name).trim();
+};
+
+/**
+ * Map a progress name to a known fully qualified name. xunit prints the full name; MSTest and NUnit
+ * print just the method, which is resolved only when exactly one candidate has that method name.
+ */
+export function resolveFqn(name: string, candidates: string[]): string {
+  const base = baseName(name);
+  if (candidates.includes(base)) return base;
+  const hits = candidates.filter((c) => c.endsWith("." + base));
+  return hits.length === 1 ? hits[0] : base;
+}
+
+/** Whether a test is selected by a run filter: undefined = all, "A.B." = prefix, otherwise exact. */
+export function inFilter(fqn: string, filter: string | undefined): boolean {
+  if (!filter) return true;
+  return filter.endsWith(".") ? fqn.startsWith(filter) : fqn === filter;
+}
+
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${ms} ms`;
   if (ms < 60000) return `${(ms / 1000).toFixed(1)} s`;

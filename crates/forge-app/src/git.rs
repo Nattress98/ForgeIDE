@@ -106,6 +106,11 @@ pub async fn git_switch(root: String, name: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub async fn git_create_branch(root: String, name: String) -> Result<(), String> {
+    blocking(move || git::create_branch(&repo(root)?, &name)).await
+}
+
+#[tauri::command]
 pub async fn git_pull(root: String) -> Result<String, String> {
     blocking(move || git::pull(&repo(root)?)).await
 }

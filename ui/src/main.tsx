@@ -2,6 +2,7 @@ import { activeSolution, resetRoots, setRootsSource } from "./roots";
 import "./vendor/dockview.css";
 import { createDockview, type AddPanelOptions, type DockviewApi, type IContentRenderer } from "dockview-core";
 import { invoke } from "@tauri-apps/api/core";
+import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
 import { createSignal } from "solid-js";
 import { render } from "solid-js/web";
@@ -30,6 +31,7 @@ import {
 import { CallStackPanel, LocalsPanel, WatchPanel, debugTestApi, handleDebugKey, initDebug } from "./debugui";
 import { claudePanel, setTerminalWorkspace, shellPanel } from "./terminal";
 import { ActivityBar, LoadingOverlay, LspConsentBar, RecentList, StatusBar, TopBar, type RecentEntry, type ShellActions } from "./shell";
+import { initCodeLens, runTestsAtCaret } from "./codelens";
 import { cleanupDocument, initLsp, lspConsent, lspDebug, lspStatus } from "./lsp";
 import { initEditorCommands, registerShortcut, renameAtCaret } from "./commands";
 import { clearNavHistory, initNavHistory } from "./navhistory";
@@ -39,7 +41,7 @@ import { initGoTo, openGoTo } from "./goto";
 import { addExistingProject, initProjects, openNewProject, openNuget } from "./projects";
 import { GitPanel, initGit } from "./gitpanel";
 import { FindPanel, findTestApi, initFind, openFind } from "./findpanel";
-import { TestsPanel, initTests, runAllTests } from "./testui";
+import { TestsPanel, initTests, refreshTests, runAllTests } from "./testui";
 import { NpmPanel, initNpm } from "./npm";
 import { initRunTabs, runOutputPanel, runShortcut, stopShortcut } from "./runprofiles";
 import { scriptPanel } from "./npmterm";
@@ -409,6 +411,7 @@ initPlacement(api);
 initShortcuts();
 initDocuments(api);
 initLsp();
+initCodeLens();
 initEditorCommands();
 initNavHistory();
 initGoTo(() => workspace()?.root);
@@ -430,6 +433,13 @@ initProjects({
     const fresh = await ipc.refreshWorkspaceView(ws.tree.kind === "dir" ? ws.root : (ws.solution ?? ws.root)).catch(() => undefined);
     if (fresh) setWorkspace(fresh);
   },
+});
+// A git branch switch re-discovered the workspace: refresh it in place (no
+// document/nav/watcher reset) and re-discover tests for the new branch.
+void listen<Workspace>("workspace-reloaded", (e) => {
+  if (workspace()?.root !== e.payload.root) return;
+  setWorkspace(e.payload);
+  void refreshTests();
 });
 initGit(() => workspace()?.root);
 initFind(() => workspace()?.root, () => showPanel(api, "find"));
@@ -526,6 +536,14 @@ window.addEventListener(
       e.preventDefault();
       e.stopPropagation();
       void runAllTests();
+      return;
+    }
+    // Ctrl+R, T: run the test / class / file tests at the caret.
+    if (chordR && !e.altKey && !e.shiftKey && key === "t") {
+      chordR = false;
+      e.preventDefault();
+      e.stopPropagation();
+      void runTestsAtCaret();
       return;
     }
     // Ctrl+R, Ctrl+R (or Ctrl+R, R): rename the symbol at the caret (Visual Studio).

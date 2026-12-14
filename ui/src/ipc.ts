@@ -131,6 +131,7 @@ export const ipc = {
   gitCommit: (root: string, message: string) => invoke<void>("git_commit", { root, message }),
   gitBranches: (root: string) => invoke<{ names: string[]; current: string | null }>("git_branches", { root }),
   gitSwitch: (root: string, name: string) => invoke<void>("git_switch", { root, name }),
+  gitCreateBranch: (root: string, name: string) => invoke<void>("git_create_branch", { root, name }),
   gitPull: (root: string) => invoke<string>("git_pull", { root }),
   gitPush: (root: string) => invoke<string>("git_push", { root }),
   newProjectOptions: () => invoke<NewProjectOptions>("new_project_options"),

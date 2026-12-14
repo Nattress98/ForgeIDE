@@ -309,25 +309,36 @@ function Section(props: { title: string; entries: GitEntry[]; staged: boolean })
   );
 }
 
-/** Branch switcher: a button that opens a searchable list (search box focused on open). */
-function BranchPicker() {
+/** A row of the branch list: an existing branch, or "create a branch named <query>". */
+type BranchRow = { create: boolean; name: string };
+
+/** Branch switcher: a button that opens a searchable list (search box focused on open).
+ * Typing a name that doesn't exist offers "Create branch" (from the current HEAD; uncommitted
+ * changes carry over). `statusBar`: compact button that opens upwards (bottom status bar). */
+export function BranchPicker(props: { statusBar?: boolean }) {
   const [open, setOpen] = createSignal(false);
   const [q, setQ] = createSignal("");
   const [sel, setSel] = createSignal(0);
   let wrap!: HTMLDivElement;
   let list: HTMLDivElement | undefined;
-  const shown = createMemo(() => {
-    const s = q().trim().toLowerCase();
-    return s ? branches().filter((b) => b.toLowerCase().includes(s)) : branches();
+  const shown = createMemo((): BranchRow[] => {
+    const raw = q().trim();
+    const s = raw.toLowerCase();
+    const rows = (s ? branches().filter((b) => b.toLowerCase().includes(s)) : branches()).map((name) => ({ create: false, name }));
+    // Offer to create it unless a branch has exactly that name. Spaces aren't valid in names.
+    if (raw && !branches().some((b) => b === raw)) rows.push({ create: true, name: raw.replace(/\s+/g, "-") });
+    return rows;
   });
   const close = () => {
     setOpen(false);
     setQ("");
   };
-  const pick = (name: string | undefined) => {
-    if (!name) return;
+  const pick = (row: BranchRow | undefined) => {
+    if (!row) return;
     close();
-    if (name !== gitStatus().branch) void act("switch", (r) => ipc.gitSwitch(r, name), `Switched to ${name}`);
+    const name = row.name;
+    if (row.create) void act("create branch", (r) => ipc.gitCreateBranch(r, name), `Created and switched to ${name}`);
+    else if (name !== gitStatus().branch) void act("switch", (r) => ipc.gitSwitch(r, name), `Switched to ${name}`);
   };
   const move = (d: number) => {
     const n = shown().length;
@@ -344,24 +355,30 @@ function BranchPicker() {
     onCleanup(() => document.removeEventListener("mousedown", outside));
   });
   return (
-    <div class="git-branch branch-picker" ref={wrap}>
+    <div class={props.statusBar ? "branch-picker status-branch" : "git-branch branch-picker"} ref={wrap}>
       <button
-        class="branch-btn"
-        title="Switch branch"
+        class={props.statusBar ? "status-item status-branch-btn" : "branch-btn"}
+        title="Switch or create branch"
         disabled={busy()}
         onClick={() => {
+          if (!open()) void refreshGit(); // branches made outside Forge
           setSel(Math.max(0, branches().indexOf(gitStatus().branch ?? "")));
           setOpen(!open());
         }}
       >
+        <Show when={props.statusBar}>
+          <Icon name="git-branch" />
+        </Show>
         <span class="branch-name">{gitStatus().branch ?? `(detached ${gitStatus().detachedAt ?? ""})`}</span>
-        <Icon name="chevron-down" />
+        <Show when={!props.statusBar}>
+          <Icon name="chevron-down" />
+        </Show>
       </button>
       <Show when={open()}>
-        <div class="branch-pop">
+        <div class={props.statusBar ? "branch-pop up" : "branch-pop"}>
           <input
             ref={(el) => queueMicrotask(() => el.focus())}
-            placeholder="Search branches"
+            placeholder="Search or create branch"
             spellcheck={false}
             value={q()}
             onInput={(e) => {
@@ -383,12 +400,12 @@ function BranchPicker() {
               {(b, i) => (
                 <div
                   class="menu-item"
-                  classList={{ sel: i() === sel(), current: b === gitStatus().branch }}
-                  title={b}
+                  classList={{ sel: i() === sel(), current: !b.create && b.name === gitStatus().branch, create: b.create }}
+                  title={b.create ? `Create branch ${b.name} from ${gitStatus().branch ?? "HEAD"} and switch to it` : b.name}
                   onMouseEnter={() => setSel(i())}
                   onClick={() => pick(b)}
                 >
-                  {b}
+                  {b.create ? `+ Create branch "${b.name}"` : b.name}
                 </div>
               )}
             </For>

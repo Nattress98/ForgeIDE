@@ -14,7 +14,7 @@ use forge_core::roots::{RootKind, detect_roots};
 use forge_core::solution::{Solution, SolutionNode};
 use forge_core::toolchain::{self, DotnetStatus, Toolchain};
 use serde::Serialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 
 use crate::docs::{self, DocState};
 
@@ -88,7 +88,7 @@ impl From<&Tier> for TierDto {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceDto {
     /// Workspace root directory (watched for changes).
@@ -436,15 +436,7 @@ pub async fn refresh_workspace_view(path: String) -> Result<WorkspaceDto, String
     let l = tauri::async_runtime::spawn_blocking(move || load(&p, toolchain()))
         .await
         .map_err(|e| e.to_string())??;
-    Ok(WorkspaceDto {
-        root: l.root.display().to_string(),
-        solution: l.solution.map(|s| s.display().to_string()),
-        tree: l.tree,
-        startup: l.startup,
-        toolchain: describe(toolchain()),
-        roots: l.roots,
-        roots_truncated: l.roots_truncated,
-    })
+    Ok(dto_of(&l, toolchain()))
 }
 
 /// Append `path` to the workspace's `.forgeignore` ("Hide from Projects view").
@@ -567,8 +559,22 @@ fn watch_git_head(app: AppHandle, opened: PathBuf, root: PathBuf) {
 /// Re-discover solutions/projects for `opened` and restart the C# server.
 fn reload_language_server(app: &AppHandle, opened: &Path) {
     let Ok(l) = load(opened, toolchain()) else { return };
+    // Refresh the UI's view (solutions/projects of the new branch) in place.
+    let _ = app.emit("workspace-reloaded", dto_of(&l, toolchain()));
     crate::lsp::stop(app);
     crate::lsp::workspace_opened(app, &l.root, l.solutions, l.projects);
+}
+
+fn dto_of(l: &Loaded, tc: &Toolchain) -> WorkspaceDto {
+    WorkspaceDto {
+        root: l.root.display().to_string(),
+        solution: l.solution.as_ref().map(|s| s.display().to_string()),
+        tree: l.tree.clone(),
+        startup: l.startup.clone(),
+        toolchain: describe(tc),
+        roots: l.roots.clone(),
+        roots_truncated: l.roots_truncated,
+    }
 }
 
 fn teardown(app: &AppHandle, wait_build_servers: bool) {
@@ -699,9 +705,12 @@ pub async fn search_files(
         let q = query.to_lowercase();
         let root = PathBuf::from(root);
         let mut hits: Vec<(bool, FileHit)> = Vec::new();
-        let mut pending = vec![root.clone()];
+        let mut pending = vec![(
+            root.clone(),
+            forge_core::checkout::root_inside_repo(&root),
+        )];
         let mut scanned = 0usize;
-        while let Some(dir) = pending.pop() {
+        while let Some((dir, inside)) = pending.pop() {
             let Ok(rd) = std::fs::read_dir(&dir) else {
                 continue;
             };
@@ -713,8 +722,13 @@ pub async fn search_files(
                 let name = e.file_name().to_string_lossy().into_owned();
                 let Ok(ft) = e.file_type() else { continue };
                 if ft.is_dir() {
-                    if !HIDDEN_DIRS.iter().any(|h| h.eq_ignore_ascii_case(&name)) {
-                        pending.push(e.path());
+                    if !HIDDEN_DIRS.iter().any(|h| h.eq_ignore_ascii_case(&name))
+                        && !forge_core::checkout::is_scratch_dot_dir(&name)
+                    {
+                        let p = e.path();
+                        if let Some(ci) = forge_core::checkout::descend(&p, inside) {
+                            pending.push((p, ci));
+                        }
                     }
                     continue;
                 }

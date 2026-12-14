@@ -180,10 +180,11 @@ pub fn detect_roots_with(folder: &Path, max_depth: usize, cap: Duration) -> Dete
         0usize,
         false,
         Ignores::default(),
+        crate::checkout::root_inside_repo(folder),
     )]);
     let mut seen = 0usize;
     // Breadth-first so shallow roots are found before any cap trips.
-    while let Some((dir, depth, in_node, parent_ignores)) = pending.pop_front() {
+    while let Some((dir, depth, in_node, parent_ignores, inside)) = pending.pop_front() {
         if start.elapsed() > cap || seen > MAX_ENTRIES {
             out.truncated = true;
             break;
@@ -241,7 +242,10 @@ pub fn detect_roots_with(folder: &Path, max_depth: usize, cap: Duration) -> Dete
             if ignores.ignored(&p, &name) {
                 continue;
             }
-            pending.push_back((p, depth + 1, child_in_node, ignores.clone()));
+            let Some(child_inside) = crate::checkout::descend(&p, inside) else {
+                continue;
+            };
+            pending.push_back((p, depth + 1, child_in_node, ignores.clone(), child_inside));
         }
     }
     out.entries_seen = seen;
@@ -274,6 +278,42 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    /// Regression: a folder that is itself a git repo, holding the real repos
+    /// side by side (like `RED/` with `RED API/`, `Spyda/`, `red-workspace/`),
+    /// must still list their solutions and Node roots in the Projects view.
+    /// Only linked worktrees (`.git` file -> `.../worktrees/...`) are skipped.
+    #[test]
+    fn repo_folder_with_nested_repos_lists_their_roots() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        fs::create_dir_all(r.join(".git")).unwrap();
+        touch(r, "RED API/.git/HEAD", "ref: refs/heads/main");
+        touch(r, "RED API/RedApi.sln", "");
+        touch(r, "Spyda/.git/HEAD", "ref: refs/heads/main");
+        touch(r, "Spyda/Spyda.sln", "");
+        touch(r, "red-workspace/.git/HEAD", "ref: refs/heads/main");
+        touch(r, "red-workspace/package.json", r#"{"name":"red-ws","workspaces":["apps/*"]}"#);
+        touch(r, "Tools/Agent/worktrees/abc/.git", "gitdir: C:/x/.git/worktrees/abc");
+        touch(r, "Tools/Agent/worktrees/abc/RedApi.sln", "");
+        let d = detect_roots(r);
+        assert_eq!(
+            rels(r, &d),
+            vec![
+                (RootKind::Dotnet, "RED API/RedApi.sln".into()),
+                (RootKind::Dotnet, "Spyda/Spyda.sln".into()),
+                (RootKind::Node, "red-workspace".into()),
+            ]
+        );
+        // Workspace load (discovery) sees the same solutions.
+        let found: Vec<String> = crate::discovery::discover(r)
+            .into_iter()
+            .map(|c| c.path.file_name().unwrap().to_string_lossy().into_owned())
+            .collect();
+        assert!(found.contains(&"RedApi.sln".to_string()) && found.contains(&"Spyda.sln".to_string()), "{found:?}");
+        assert_eq!(found.iter().filter(|n| *n == "RedApi.sln").count(), 1, "worktree copy must be skipped");
     }
 
     #[test]

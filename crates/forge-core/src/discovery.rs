@@ -39,8 +39,8 @@ fn classify(path: &Path) -> Option<CandidateKind> {
 /// solutions first, then by path. Unreadable directories are ignored.
 pub fn discover(folder: &Path) -> Vec<Candidate> {
     let mut found = Vec::new();
-    let mut pending = vec![folder.to_path_buf()];
-    while let Some(dir) = pending.pop() {
+    let mut pending = vec![(folder.to_path_buf(), crate::checkout::root_inside_repo(folder))];
+    while let Some((dir, inside)) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
         };
@@ -52,7 +52,9 @@ pub fn discover(folder: &Path) -> Vec<Candidate> {
                 if !name.starts_with('.')
                     && !SKIPPED_DIRS.iter().any(|s| name.eq_ignore_ascii_case(s))
                 {
-                    pending.push(path);
+                    if let Some(child_inside) = crate::checkout::descend(&path, inside) {
+                        pending.push((path, child_inside));
+                    }
                 }
             } else if ft.is_file()
                 && let Some(kind) = classify(&path)

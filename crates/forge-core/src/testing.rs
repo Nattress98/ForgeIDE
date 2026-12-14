@@ -381,6 +381,10 @@ pub fn test_args(request: &TestRequest, results_dir: &Path) -> Vec<OsString> {
         request.configuration.clone().into(),
         "--logger".into(),
         "trx".into(),
+        // Per-test "Passed Name [n ms]" lines on the console, parsed by the UI
+        // for live progress; the TRX stays the authoritative result.
+        "--logger".into(),
+        "console;verbosity=normal".into(),
         "--results-directory".into(),
         results_dir.as_os_str().to_owned(),
         "--nologo".into(),
@@ -568,6 +572,10 @@ mod tests {
             .map(|s| s.to_string_lossy().into_owned())
             .collect();
         assert!(a.windows(2).any(|w| w == ["--logger", "trx"]));
+        assert!(
+            a.windows(2)
+                .any(|w| w == ["--logger", "console;verbosity=normal"])
+        );
         assert!(
             a.windows(2)
                 .any(|w| w == ["--filter", "FullyQualifiedName=A.B.M"])

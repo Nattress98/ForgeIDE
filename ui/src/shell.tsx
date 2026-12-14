@@ -24,7 +24,7 @@ import { toggleTheme } from "./theme";
 import { lspConsent, lspStatus, setLspStatus, tsConsent, tsStatus } from "./lsp";
 import { Icon, type IconName } from "./icon";
 import { runAllTests } from "./testui";
-import { gitRepoName, gitStatus } from "./gitpanel";
+import { BranchPicker, gitRepoName, gitStatus } from "./gitpanel";
 import { canBack, canForward, navigateBackward, navigateForward } from "./navhistory";
 
 const base = (p: string | null | undefined) => (p ? (p.split(/[\\/]/).pop() ?? p) : "");
@@ -292,9 +292,11 @@ export function StatusBar(props: { workspace: Accessor<Workspace | undefined>; o
         </Show>
         <Show when={gitRepoName()}>
           <span class="status-item" style={{ cursor: "pointer" }} title="Active Git repository (click to change)" onClick={() => props.onRepo?.()}>
-            <Icon name="git-branch" /> {gitRepoName()}
-            {gitStatus().branch ? ` (${gitStatus().branch})` : ""}
+            <Icon name="folder" /> {gitRepoName()}
           </span>
+        </Show>
+        <Show when={gitStatus().state === "ready"}>
+          <BranchPicker statusBar />
         </Show>
         <LspStatusItem />
         <TsStatusItem />

@@ -69,12 +69,14 @@ impl FindRequest {
                 SearchScope {
                     dirs: vec![dir],
                     skip_dirs,
+                    skip_checkouts: true,
                     ..Default::default()
                 }
             }
             _ => SearchScope {
                 dirs: vec![root],
                 skip_dirs,
+                skip_checkouts: true,
                 ..Default::default()
             },
         }

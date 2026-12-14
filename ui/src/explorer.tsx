@@ -20,6 +20,20 @@ import { hasNodeTest, runNodeTests } from "./npm";
 
 const norm = (p: string) => p.replace(/\\/g, "/").toLowerCase();
 
+// Expansion state keyed by a stable path-based key (not object identity), so a
+// tree rebuilt from fresh data (branch switch, .forgeignore) stays expanded.
+const expanded = new Map<string, boolean>();
+function useOpen(key: string, dflt: boolean) {
+  const [open, set] = createSignal(expanded.get(key) ?? dflt);
+  return [
+    open,
+    (v: boolean) => {
+      expanded.set(key, v);
+      set(v);
+    },
+  ] as const;
+}
+
 // Bumped per directory path when its listing may have changed.
 const [fsTick, setFsTick] = createSignal(new Map<string, number>());
 void listen<{ paths: string[] }>("fs-changed", (e) => {
@@ -118,7 +132,7 @@ function DirListing(props: { dir: string; depth: number }) {
 }
 
 function EntryRow(props: { entry: DirEntry; depth: number }) {
-  const [open, setOpen] = createSignal(false);
+  const [open, setOpen] = useOpen("e|" + norm(props.entry.path), false);
   let rowEl: HTMLDivElement | undefined;
   // "Reveal in tree": expand ancestors of the revealed path; highlight and scroll to the target.
   const [flash, setFlash] = createSignal(false);
@@ -172,7 +186,7 @@ function EntryRow(props: { entry: DirEntry; depth: number }) {
         <DirListing dir={props.entry.path} depth={props.depth + 1} />
       </Show>
       <Show when={isSln && open() && sln()}>
-        <For each={sln()!.children}>{(c) => <NodeRow node={c} depth={props.depth + 1} />}</For>
+        <For each={sln()!.children}>{(c) => <NodeRow node={c} depth={props.depth + 1} pkey={"e|" + norm(props.entry.path)} />}</For>
       </Show>
     </>
   );
@@ -200,9 +214,10 @@ function supportBadge(s: Support | null) {
   );
 }
 
-function NodeRow(props: { node: TreeNode; depth: number }) {
-  const [open, setOpen] = createSignal(props.depth < 2);
+function NodeRow(props: { node: TreeNode; depth: number; pkey: string }) {
   const n = props.node;
+  const key = `${props.pkey}>${n.kind}|${norm(n.path ?? n.name)}`;
+  const [open, setOpen] = useOpen(key, props.depth < 2);
   const isStartup = () => n.kind === "project" && n.path === startupProject();
   const icon = n.kind === "solution" ? "layers" : n.kind === "folder" ? "folder" : "package";
   const iconCls = n.kind === "solution" ? "fi-sln" : n.kind === "folder" ? "fi-folder" : "fi-proj";
@@ -237,7 +252,7 @@ function NodeRow(props: { node: TreeNode; depth: number }) {
         </Show>
       </div>
       <Show when={open()}>
-        <For each={n.children}>{(c) => <NodeRow node={c} depth={props.depth + 1} />}</For>
+        <For each={n.children}>{(c) => <NodeRow node={c} depth={props.depth + 1} pkey={key} />}</For>
         <Show when={n.kind === "project" && n.dir && !n.missing}>
           <DirListing dir={n.dir!} depth={props.depth + 1} />
         </Show>
@@ -249,7 +264,7 @@ function NodeRow(props: { node: TreeNode; depth: number }) {
 /** A detected workspace root in the "Projects" section. Chevron expands; the name reveals it in the folder tree. */
 function RootRow(props: { root: RootInfo }) {
   const r = props.root;
-  const [open, setOpen] = createSignal(false);
+  const [open, setOpen] = useOpen("r|" + norm(r.path), false);
   const isSln = r.kind === "dotnet";
   const [sln] = createResource(() => isSln && open() && r.path, (p) => ipc.solutionTree(p).catch(() => undefined));
   return (
@@ -278,7 +293,7 @@ function RootRow(props: { root: RootInfo }) {
       <Show when={open()}>
         <Show when={isSln}>
           <Show when={sln()}>
-            <For each={sln()!.children}>{(c) => <NodeRow node={c} depth={1} />}</For>
+            <For each={sln()!.children}>{(c) => <NodeRow node={c} depth={1} pkey={"r|" + norm(r.path)} />}</For>
           </Show>
         </Show>
         <Show when={!isSln}>
@@ -323,7 +338,6 @@ export function Explorer(props: {
     <div class="explorer">
       <Show
         when={props.workspace()}
-        keyed
         fallback={
           <div class="empty-state">
             <div class="empty-title">No solution open</div>
@@ -352,35 +366,35 @@ export function Explorer(props: {
               <Show
                 when={query().trim()}
                 fallback={
-                  ws.tree.kind === "dir" ? (
+                  ws().tree.kind === "dir" ? (
                     <>
-                      <Show when={ws.roots.length > 0}>
+                      <Show when={ws().roots.length > 0}>
                         <div class="section-head">
                           <span>Projects</span>
                           <button class="link-btn" onClick={() => setShowAllFiles(!showAllFiles())} title="Toggle between detected projects and the full folder tree">
                             {showAllFiles() ? "Projects only" : "Show all files"}
                           </button>
                         </div>
-                        <For each={ws.roots}>{(r) => <RootRow root={r} />}</For>
-                        <Show when={ws.rootsTruncated}>
+                        <For each={ws().roots}>{(r) => <RootRow root={r} />}</For>
+                        <Show when={ws().rootsTruncated}>
                           <div class="tree-row muted" style={indent(0)}>Root detection hit its time limit; some projects may be missing.</div>
                         </Show>
                         <Show when={showAllFiles()}>
                           <div class="section-head">
-                            <span>{ws.tree.name}</span>
+                            <span>{ws().tree.name}</span>
                           </div>
                         </Show>
                       </Show>
-                      <Show when={ws.roots.length === 0 || showAllFiles()}>
-                        <DirListing dir={ws.root} depth={0} />
+                      <Show when={ws().roots.length === 0 || showAllFiles()}>
+                        <DirListing dir={ws().root} depth={0} />
                       </Show>
                     </>
                   ) : (
-                    <NodeRow node={ws.tree} depth={0} />
+                    <NodeRow node={ws().tree} depth={0} pkey="w" />
                   )
                 }
               >
-                <SearchResults root={ws.root} query={query().trim()} />
+                <SearchResults root={ws().root} query={query().trim()} />
               </Show>
             </div>
           </>

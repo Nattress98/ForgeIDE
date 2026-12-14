@@ -38,6 +38,8 @@ pub struct SearchScope {
     pub files: Vec<PathBuf>,
     /// Directory names skipped anywhere below `dirs` (e.g. `bin`, `obj`, `.git`).
     pub skip_dirs: Vec<String>,
+    /// Skip linked worktrees and nested clones (see [`crate::checkout`]).
+    pub skip_checkouts: bool,
 }
 
 /// One match.
@@ -215,8 +217,8 @@ pub fn scope_files(scope: &SearchScope, patterns: &[String]) -> Vec<PathBuf> {
         .cloned()
         .collect();
     for root in &scope.dirs {
-        let mut stack = vec![root.clone()];
-        while let Some(dir) = stack.pop() {
+        let mut stack = vec![(root.clone(), crate::checkout::root_inside_repo(root))];
+        while let Some((dir, inside)) = stack.pop() {
             let Ok(rd) = std::fs::read_dir(&dir) else {
                 continue;
             };
@@ -228,7 +230,17 @@ pub fn scope_files(scope: &SearchScope, patterns: &[String]) -> Vec<PathBuf> {
                 let name = e.file_name().to_string_lossy().into_owned();
                 if ft.is_dir() {
                     if !skip(&name) {
-                        subdirs.push(e.path());
+                        let p = e.path();
+                        if scope.skip_checkouts {
+                            if crate::checkout::is_scratch_dot_dir(&name) {
+                                continue;
+                            }
+                            if let Some(ci) = crate::checkout::descend(&p, inside) {
+                                subdirs.push((p, ci));
+                            }
+                        } else {
+                            subdirs.push((p, inside));
+                        }
                     }
                 } else if ft.is_file() && wanted(&e.path(), patterns) {
                     out.push(e.path());
@@ -425,6 +437,7 @@ mod tests {
             dirs: vec![p.to_path_buf()],
             files: vec![],
             skip_dirs: vec!["bin".into()],
+            skip_checkouts: false,
         };
         let r = search(&scope, &opts("Foo"), &|_| None, 100).unwrap();
         let names: Vec<_> = r

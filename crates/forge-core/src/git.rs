@@ -505,6 +505,22 @@ pub fn switch_branch(root: &Path, name: &str) -> Result<(), String> {
     run(root, &["switch", name], LOCAL_TIMEOUT).map(|_| ())
 }
 
+/// Create branch `name` from the current HEAD and switch to it (`git switch -c`).
+/// Uncommitted changes carry over to the new branch, as in VS / VS Code.
+pub fn create_branch(root: &Path, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() || name.starts_with('-') {
+        return Err(format!("invalid branch name: {name}"));
+    }
+    run(
+        root,
+        &["check-ref-format", "--branch", name],
+        LOCAL_TIMEOUT,
+    )
+    .map_err(|_| format!("invalid branch name: {name}"))?;
+    run(root, &["switch", "-c", name], LOCAL_TIMEOUT).map(|_| ())
+}
+
 /// Fast-forward-only pull, so it can never open a merge editor or conflict.
 pub fn pull(root: &Path) -> Result<String, String> {
     run(root, &["pull", "--ff-only"], NETWORK_TIMEOUT).map(text)
@@ -727,6 +743,12 @@ mod tests {
         assert_eq!(status(&root).branch.as_deref(), Some("feature"));
         assert!(switch_branch(&root, "--bad").is_err());
         assert!(switch_branch(&root, "nope").is_err());
+        create_branch(&root, "fix/new-thing").unwrap();
+        assert_eq!(status(&root).branch.as_deref(), Some("fix/new-thing"));
+        assert!(branches(&root).unwrap().0.contains(&"fix/new-thing".to_string()));
+        assert!(create_branch(&root, "fix/new-thing").is_err(), "already exists");
+        assert!(create_branch(&root, "bad name..x").is_err());
+        assert!(create_branch(&root, "-x").is_err());
     }
 
     #[test]

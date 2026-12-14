@@ -136,6 +136,7 @@ fn main() {
             git::git_commit,
             git::git_branches,
             git::git_switch,
+            git::git_create_branch,
             git::git_pull,
             git::git_push,
             projects::new_project_options,

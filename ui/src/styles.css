@@ -1554,6 +1554,32 @@ html[data-theme="light"] body {
   border-radius: 6px;
   box-shadow: 0 8px 24px #0008;
 }
+/* Status-bar variant: opens upwards, anchored to the right edge of the button. */
+.branch-pop.up {
+  top: auto;
+  bottom: calc(100% + 4px);
+  left: auto;
+  right: 0;
+  width: 280px;
+}
+.status-branch-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  max-width: 260px;
+  background: transparent;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.status-branch-btn:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.branch-list .menu-item.create {
+  color: var(--accent);
+}
 .branch-pop input {
   background: var(--bg);
 }
@@ -1780,6 +1806,17 @@ html[data-theme="light"] body {
 }
 .t-skipped {
   color: var(--warn);
+}
+.t-queued {
+  color: var(--accent);
+}
+.test-glyph.t-queued {
+  animation: test-pulse 1s ease-in-out infinite;
+}
+@keyframes test-pulse {
+  50% {
+    opacity: 0.35;
+  }
 }
 .test-detail {
   margin: 0 10px 6px 28px;

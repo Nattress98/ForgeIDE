@@ -6,6 +6,7 @@
 //! vertical-slice tickets (SLICE-03 onwards).
 
 pub mod build;
+pub mod checkout;
 pub mod claude;
 pub mod dap;
 pub mod diagnostics;
