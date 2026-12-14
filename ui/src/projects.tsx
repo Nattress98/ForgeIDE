@@ -6,10 +6,11 @@ import { activeSolution } from "./roots";
 import { For, Show, createEffect, createSignal, onCleanup, type JSX } from "solid-js";
 import { render } from "solid-js/web";
 import { listen } from "@tauri-apps/api/event";
-import { open as pickPath } from "@tauri-apps/plugin-dialog";
-import { ipc, type NewProjectOptions, type NugetHit, type NugetInstalled, type TreeNode, type Workspace } from "./ipc";
+import { ask, open as pickPath } from "@tauri-apps/plugin-dialog";
+import { ipc, type Secret, type NewProjectOptions, type NugetHit, type NugetInstalled, type TreeNode, type Workspace } from "./ipc";
 import { activateOutput, appendOutput, startupProject } from "./buildui";
 import { toast } from "./commands";
+import { modelOfPath, secretsHooks } from "./documents";
 import { Icon } from "./icon";
 
 interface Deps {
@@ -126,6 +127,7 @@ function Host() {
       <Show when={dlg()?.kind === "nuget"}>
         <Nuget onClose={close} initial={(dlg() as { project?: string }).project} />
       </Show>
+      <SecretsPanel />
       <Show when={menu()}>
         {(m) => (
           <div class="ctx-backdrop" onMouseDown={() => setMenu(null)} onContextMenu={(e) => (e.preventDefault(), setMenu(null))}>
@@ -268,6 +270,162 @@ function NewProject(props: { onClose: () => void }) {
 
 // ------------------------------------------------------------ NuGet
 
+const projName = (p: string) => p.split(/[\\/]/).pop()!.replace(/\.\w+proj$/i, "");
+
+/** Every .csproj in the workspace: its tree plus all detected / loaded solutions (solution folders included). */
+async function allCsProjects(): Promise<{ name: string; path: string }[]> {
+  const ws = deps.workspace();
+  const out = projectsOf(ws);
+  const slns = new Set<string>([...(ws?.roots ?? []).filter((r) => r.kind === "dotnet").map((r) => r.path), ...(ws?.solution ? [ws.solution] : [])]);
+  const walk = (n: TreeNode) => {
+    if (n.kind === "project" && n.path && !n.missing) out.push({ name: n.name, path: n.path });
+    n.children.forEach(walk);
+  };
+  await Promise.all([...slns].map((s) => ipc.solutionTree(s).then(walk).catch(() => {})));
+  const seen = new Set<string>();
+  return out
+    .filter((p) => /\.csproj$/i.test(p.path) && !seen.has(p.path.toLowerCase()) && seen.add(p.path.toLowerCase()))
+    .sort((a, b) => a.name.localeCompare(b.name));
+}
+
+const [secretsFile, setSecretsFile] = createSignal<string | null>(null);
+secretsHooks.open = (p) => setSecretsFile(p);
+
+/** Side panel for an open user secrets.json: pick a project, insert its secrets into the buffer one by one. */
+function SecretsPanel() {
+  return <Show when={secretsFile()}>{(f) => <SecretsPanelBody file={f()} onClose={() => setSecretsFile(null)} />}</Show>;
+}
+
+function SecretsPanelBody(props: { file: string; onClose: () => void }) {
+  const ownId = props.file.split(/[\\/]/).slice(-2, -1)[0]?.toLowerCase();
+  const [projects, setProjects] = createSignal<{ name: string; path: string }[]>([]);
+  const [q, setQ] = createSignal("");
+  const [src, setSrc] = createSignal<string>();
+  const [info, setInfo] = createSignal<{ id: string | null; secrets: Secret[] }>({ id: null, secrets: [] });
+  const [err, setErr] = createSignal("");
+  const [show, setShow] = createSignal(false);
+  const [present, setPresent] = createSignal(new Map<string, boolean>()); // lowercase key -> replaceable (top-level)
+  const [bufErr, setBufErr] = createSignal("");
+  const shown = () => projects().filter((p) => p.name.toLowerCase().includes(q().trim().toLowerCase()));
+  void allCsProjects().then(setProjects);
+
+  const model = () => modelOfPath(props.file);
+  const evaluate = async () => {
+    const m = model();
+    if (!m) return;
+    try {
+      const l = await ipc.userSecretsParse(m.getValue());
+      setPresent(new Map(l.map((s) => [s.key.toLowerCase(), s.top])));
+      setBufErr("");
+    } catch (e) {
+      setPresent(new Map());
+      setBufErr(first(e));
+    }
+  };
+  void evaluate();
+  const m0 = model();
+  if (m0) {
+    let t: ReturnType<typeof setTimeout> | undefined;
+    const d = m0.onDidChangeContent(() => (clearTimeout(t), (t = setTimeout(() => void evaluate(), 150))));
+    onCleanup(() => (clearTimeout(t), d.dispose()));
+  }
+
+  const pickProject = async (path: string) => {
+    setSrc(path);
+    setErr("");
+    try {
+      const r = await ipc.userSecretsList(path);
+      setInfo(r);
+      if (r.id && r.id.toLowerCase() === ownId) setErr("This is the project whose secrets you are editing.");
+    } catch (e) {
+      setInfo({ id: null, secrets: [] });
+      setErr(first(e));
+    }
+  };
+
+  const insert = async (s: Secret) => {
+    const m = model();
+    if (!m) return;
+    const replace = present().get(s.key.toLowerCase()) === true;
+    if (replace && !(await ask(`Replace the value of ${s.key} in this file?`, { title: "User Secrets", kind: "warning" }))) return;
+    try {
+      const before = m.getValue();
+      const after = await ipc.userSecretsSet(before, s.key, s.json, replace);
+      if (m.getValue() !== before) return toast("The file changed meanwhile; try again");
+      let a = 0;
+      while (a < before.length && a < after.length && before[a] === after[a]) a++;
+      let e = 0;
+      while (e < before.length - a && e < after.length - a && before[before.length - 1 - e] === after[after.length - 1 - e]) e++;
+      const s0 = m.getPositionAt(a);
+      const s1 = m.getPositionAt(before.length - e);
+      m.pushStackElement();
+      m.pushEditOperations([], [{ range: { startLineNumber: s0.lineNumber, startColumn: s0.column, endLineNumber: s1.lineNumber, endColumn: s1.column }, text: after.slice(a, after.length - e) }], () => null);
+      m.pushStackElement();
+      void evaluate();
+    } catch (er) {
+      toast(`Insert failed: ${first(er)}`);
+    }
+  };
+
+  return (
+    <div class="secrets-panel">
+      <div class="modal-head">
+        <span>Copy from project</span>
+        <button class="ghost icon-btn" title="Close" onClick={props.onClose}>
+          <Icon name="x" />
+        </button>
+      </div>
+      <div class="secrets-pad">
+        <input placeholder="Search projects" spellcheck={false} value={q()} onInput={(e) => setQ(e.currentTarget.value)} />
+        <div class="secrets-list">
+          <For each={shown()} fallback={<div class="muted">No matching C# projects.</div>}>
+            {(p) => (
+              <div class={`menu-item ${src() === p.path ? "sel" : ""}`} title={p.path} onClick={() => void pickProject(p.path)}>
+                {p.name}
+              </div>
+            )}
+          </For>
+        </div>
+        <Show when={bufErr()}>
+          <div class="form-error">This file is not valid JSON ({bufErr()}); fix it to insert.</div>
+        </Show>
+        <Show when={src()}>
+          <div class="secrets-head">
+            <b>{projName(src()!)}</b>
+            <button class="ghost" onClick={() => setShow(!show())}>{show() ? "Hide values" : "Reveal values"}</button>
+          </div>
+          <Show when={err()}>
+            <div class="form-error">{err()}</div>
+          </Show>
+          <div class="secrets-rows">
+            <For each={info().secrets} fallback={<Show when={!err()}><div class="muted">No user secrets in this project.</div></Show>}>
+              {(s) => {
+                const state = () => present().get(s.key.toLowerCase());
+                return (
+                  <div class="secret-row">
+                    <span class="secret-key" title={s.key}>{s.key}</span>
+                    <span class="muted secret-val">{show() ? s.value : "••••••••"}</span>
+                    <Show when={state() !== undefined}>
+                      <span class="secret-present">present</span>
+                    </Show>
+                    <button
+                      class="ghost icon-btn"
+                      disabled={!!bufErr() || state() === false}
+                      title={state() === undefined ? "Insert into this file" : state() ? "Replace the existing value" : "Already present as a nested key"}
+                      onClick={() => void insert(s)}
+                    >
+                      <Icon name="arrow-down-to-line" />
+                    </button>
+                  </div>
+                );
+              }}
+            </For>
+          </div>
+        </Show>
+      </div>
+    </div>
+  );
+}
 type Sel = { id: string; installed?: NugetInstalled; hit?: NugetHit };
 
 function Nuget(props: { onClose: () => void; initial?: string }) {

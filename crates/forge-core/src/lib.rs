@@ -35,6 +35,7 @@ pub mod testscan;
 pub mod textsearch;
 pub mod toolchain;
 pub mod tsls;
+pub mod usersecrets;
 
 /// Forge version, taken from the workspace manifest.
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");

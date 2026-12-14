@@ -6,6 +6,7 @@ use std::path::PathBuf;
 
 use forge_core::nuget::{self, InstalledPackage, SearchHit};
 use forge_core::scaffold::{self, CreateRequest, Created, Frameworks, Template};
+use forge_core::usersecrets;
 
 use crate::workspace::toolchain;
 
@@ -85,4 +86,32 @@ pub async fn nuget_add(
 #[tauri::command]
 pub async fn nuget_remove(project: String, id: String) -> Result<String, String> {
     blocking(move || nuget::remove_package(&PathBuf::from(project), &id)).await
+}
+
+/// Ensure the project has a UserSecretsId and a secrets.json; returns its path.
+#[tauri::command]
+pub async fn user_secrets_open(project: String) -> Result<String, String> {
+    blocking(move || {
+        let p = usersecrets::ensure_secrets_file(&PathBuf::from(project))?;
+        Ok(p.to_string_lossy().into_owned())
+    })
+    .await
+}
+
+/// A project's UserSecretsId and flattened secrets (empty when it has none yet).
+#[tauri::command]
+pub async fn user_secrets_list(project: String) -> Result<usersecrets::ProjectSecrets, String> {
+    blocking(move || usersecrets::list_secrets(&PathBuf::from(project))).await
+}
+
+/// Flattened keys of a secrets.json buffer (lenient parse), for presence checks.
+#[tauri::command]
+pub fn user_secrets_parse(text: String) -> Result<Vec<usersecrets::Secret>, String> {
+    usersecrets::flatten_secrets(&text)
+}
+
+/// Minimal text edit adding (or with `replace`, updating) a top-level entry.
+#[tauri::command]
+pub fn user_secrets_set(text: String, key: String, json: String, replace: bool) -> Result<String, String> {
+    usersecrets::set_entry(&text, &key, &json, replace)
 }

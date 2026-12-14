@@ -13,6 +13,7 @@ import { iconFor } from "./icons";
 import { Icon } from "./icon";
 import { gitLetters } from "./gitpanel";
 import { addExistingProject, hideFromProjects, openNewProject, openNuget, showContextMenu, type MenuItem } from "./projects";
+import { toast } from "./commands";
 import { isTestProject, runTestsForProject } from "./testui";
 import { hasNodeTest, runNodeTests } from "./npm";
 
@@ -34,9 +35,22 @@ const solutionItems = (): MenuItem[] => [
   { label: "New Project…", run: openNewProject },
   { label: "Add Existing Project…", run: () => void addExistingProject() },
 ];
+/** Visual Studio "Manage User Secrets": ensure UserSecretsId + secrets.json, then open it in the editor. */
+async function manageUserSecrets(project: string) {
+  try {
+    await openDocument(await ipc.userSecretsOpen(project));
+  } catch (e) {
+    toast(`Manage User Secrets failed: ${String(e).split("\n")[0]}`);
+  }
+}
 const projectItems = (path: string): MenuItem[] => [
   ...(isTestProject(path) ? [{ label: "Run Tests", run: () => void runTestsForProject(path) }] : []),
   { label: "Manage NuGet Packages…", run: () => openNuget(path) },
+  ...(/\.csproj$/i.test(path)
+    ? [
+        { label: "Manage User Secrets", run: () => void manageUserSecrets(path) },
+      ]
+    : []),
   ...solutionItems(),
   { label: "Hide from Projects view", run: () => void hideFromProjects(path, false) },
 ];

@@ -142,7 +142,18 @@ export const ipc = {
   nugetVersions: (id: string, prerelease: boolean) => invoke<string[]>("nuget_versions", { id, prerelease }),
   nugetAdd: (project: string, id: string, version?: string) => invoke<string>("nuget_add", { project, id, version }),
   nugetRemove: (project: string, id: string) => invoke<string>("nuget_remove", { project, id }),
-};
+  userSecretsOpen: (project: string) => invoke<string>("user_secrets_open", { project }),
+  userSecretsList: (project: string) => invoke<{ id: string | null; secrets: Secret[] }>("user_secrets_list", { project }),
+  userSecretsParse: (text: string) => invoke<Secret[]>("user_secrets_parse", { text }),
+  userSecretsSet: (text: string, key: string, json: string, replace: boolean) => invoke<string>("user_secrets_set", { text, key, json, replace }),};
+
+/** A flattened user secret; `top` = literal top-level key of the file (replaceable in place). */
+export interface Secret {
+  key: string;
+  value: string;
+  json: string;
+  top: boolean;
+}
 
 export interface NewProjectOptions {
   templates: { id: string; name: string; description: string }[];

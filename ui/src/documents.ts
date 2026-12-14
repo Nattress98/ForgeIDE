@@ -199,6 +199,10 @@ function onExternal(change: ExternalChange) {
 
 // ---------------------------------------------------------------- panels
 
+/** Set by projects.tsx: opens the "Copy from project" panel for a user secrets.json. */
+export const secretsHooks = { open: (_path: string) => {} };
+export const isUserSecretsFile = (p: string) => /[\\/]usersecrets[\\/][^\\/]+[\\/]secrets\.json$/i.test(p);
+
 function documentPanel(): IContentRenderer {
   const element = document.createElement("div");
   element.className = "doc-panel";
@@ -206,7 +210,10 @@ function documentPanel(): IContentRenderer {
   banner.className = "banner";
   const host = document.createElement("div");
   host.className = "doc-editor";
-  element.append(banner, host);
+  const secretsBar = document.createElement("div");
+  secretsBar.className = "secrets-bar";
+  secretsBar.hidden = true;
+  element.append(banner, secretsBar, host);
   let editor: monaco.editor.IStandaloneCodeEditor | undefined;
   let doc: OpenDoc | undefined;
   let render = () => {};
@@ -252,6 +259,10 @@ function documentPanel(): IContentRenderer {
           banner.append(text("This file was deleted on disk. Save to recreate it."));
         }
       };
+      if (isUserSecretsFile(d.path)) {
+        secretsBar.hidden = false;
+        secretsBar.append(text("User secrets"), button("Copy from project…", () => secretsHooks.open(d.path)));
+      }
       d.refresh.add(render);
       d.editors.add(editor);
       render();

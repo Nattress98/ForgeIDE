@@ -1839,3 +1839,15 @@ html[data-theme="light"] body {
 .npm-url { flex: 1; min-width: 120px; }
 .npm-port { width: 52px; }
 .script-header .claude-title { font-family: ui-monospace, Consolas, monospace; }
+.secrets-head { display: flex; align-items: center; justify-content: space-between; }
+.secrets-bar { display: flex; align-items: center; gap: 8px; padding: 3px 10px; background: var(--bg-elev); border-bottom: 1px solid var(--border); }
+.secrets-bar[hidden] { display: none; }
+.secrets-panel { position: fixed; top: 48px; right: 16px; bottom: 40px; width: min(380px, 92vw); z-index: 900; display: flex; flex-direction: column; background: var(--bg-elev); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: 0 16px 48px #000a; overflow: hidden; }
+.secrets-pad { padding: 10px; display: flex; flex-direction: column; gap: 8px; overflow: auto; min-height: 0; }
+.secrets-list { max-height: 150px; overflow: auto; border: 1px solid var(--border); border-radius: 6px; flex: none; }
+.secrets-list .menu-item.sel { background: var(--bg-hover, #ffffff18); }
+.secrets-rows { display: flex; flex-direction: column; gap: 2px; }
+.secret-row { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.secret-key { font-family: var(--font-mono, monospace); flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.secret-val { max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.secret-present { font-size: 11px; color: var(--accent, #4aa3ff); }

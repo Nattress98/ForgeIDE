@@ -147,6 +147,10 @@ fn main() {
             projects::nuget_versions,
             projects::nuget_add,
             projects::nuget_remove,
+            projects::user_secrets_open,
+            projects::user_secrets_list,
+            projects::user_secrets_parse,
+            projects::user_secrets_set,
         ])
         .build(tauri::generate_context!())
         .expect("failed to run Forge")
