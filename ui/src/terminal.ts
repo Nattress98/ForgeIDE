@@ -146,9 +146,21 @@ export function wire(term: Terminal, fit: FitAddon, host: HTMLElement, session: 
   const input = term.onData((data) => void send(data));
   // Ctrl+V: let the webview paste (xterm then sends the text as one bracketed paste)
   // instead of sending ^V, which makes Claude shell out to read the clipboard itself.
-  term.attachCustomKeyEventHandler(
-    (e) => !(e.type === "keydown" && (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "v"),
-  );
+  // Ctrl+C with a selection (or Ctrl+Shift+C): copy instead of sending ^C, as in
+  // Windows Terminal / VS Code. With nothing selected Ctrl+C still interrupts.
+  term.attachCustomKeyEventHandler((e) => {
+    if (e.type !== "keydown" || !(e.ctrlKey || e.metaKey) || e.altKey) return true;
+    const k = e.key.toLowerCase();
+    if (k === "v" && !e.shiftKey) return false;
+    if (k === "c" && (e.shiftKey || term.hasSelection())) {
+      e.preventDefault();
+      const text = term.getSelection();
+      if (text) void navigator.clipboard.writeText(text).catch(() => undefined);
+      term.clearSelection();
+      return false;
+    }
+    return true;
+  });
   // No text on the clipboard (an image): forward ^V so Claude can still attach it.
   const onPaste = (e: ClipboardEvent) => {
     if (e.clipboardData?.getData("text/plain")) return;
