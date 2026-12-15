@@ -4,7 +4,8 @@ import { createDockview, type AddPanelOptions, type DockviewApi, type IContentRe
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { open } from "@tauri-apps/plugin-dialog";
-import { createSignal } from "solid-js";
+import { createEffect, createRoot, createSignal } from "solid-js";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { render } from "solid-js/web";
 import { monaco } from "./monaco";
 import "./json";
@@ -39,7 +40,7 @@ import { initPlacement, kindOf, placementFor } from "./placement";
 import { initShortcuts, openShortcuts } from "./shortcuts";
 import { initGoTo, openGoTo } from "./goto";
 import { addExistingProject, initProjects, openNewProject, openNuget } from "./projects";
-import { GitPanel, initGit } from "./gitpanel";
+import { GitPanel, initGit, initWorktrees } from "./gitpanel";
 import { FindPanel, findTestApi, initFind, openFind } from "./findpanel";
 import { TestsPanel, initTests, refreshTests, runAllTests } from "./testui";
 import { NpmPanel, initNpm } from "./npm";
@@ -441,7 +442,21 @@ void listen<Workspace>("workspace-reloaded", (e) => {
   setWorkspace(e.payload);
   void refreshTests();
 });
+// Window title: "Forge - <solution or folder name>".
+createRoot(() =>
+  createEffect(() => {
+    const p = workspace()?.solution ?? workspace()?.root;
+    const name = p?.split(/[\\/]/).filter(Boolean).pop()?.replace(/\.slnx?$/i, "");
+    const title = name ? `Forge - ${name}` : "Forge";
+    document.title = title;
+    void getCurrentWindow().setTitle(title).catch(() => {});
+  }),
+);
 initGit(() => workspace()?.root);
+initWorktrees(
+  () => workspace()?.solution ?? workspace()?.root,
+  (path) => loadWorkspace(path),
+);
 initFind(() => workspace()?.root, () => showPanel(api, "find"));
 initTests(() => workspace()?.root, () => activeSolution() ?? undefined, () => showPanel(api, "tests"));
 setPanelActivator((id) => api.getPanel(id)?.api.setActive());

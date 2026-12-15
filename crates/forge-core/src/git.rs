@@ -526,6 +526,76 @@ pub fn pull(root: &Path) -> Result<String, String> {
     run(root, &["pull", "--ff-only"], NETWORK_TIMEOUT).map(text)
 }
 
+/// Fetch every remote and prune deleted remote branches. Never touches the working copy.
+pub fn fetch(root: &Path) -> Result<String, String> {
+    run(root, &["fetch", "--all", "--prune"], NETWORK_TIMEOUT).map(text)
+}
+
+/// One checkout of the repository (`git worktree list`): the main one or a linked one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Worktree {
+    /// Absolute native path.
+    pub path: String,
+    /// Short branch name, or `None` when detached.
+    pub branch: Option<String>,
+    /// Abbreviated HEAD commit.
+    pub head: String,
+    /// The worktree `root` belongs to.
+    pub current: bool,
+    /// Its directory is gone (`git worktree prune` would remove it).
+    pub prunable: bool,
+}
+
+fn parse_worktrees(out: &str, current_root: &Path) -> Vec<Worktree> {
+    let cur = path_key(current_root);
+    let mut list = Vec::new();
+    for block in out.split("\n\n") {
+        let (mut path, mut branch, mut head, mut bare, mut prunable) = (None, None, String::new(), false, false);
+        for line in block.lines() {
+            let (k, v) = line.split_once(' ').unwrap_or((line, ""));
+            match k {
+                "worktree" => path = Some(native(v)),
+                "HEAD" => head = v.chars().take(8).collect(),
+                "branch" => branch = Some(v.strip_prefix("refs/heads/").unwrap_or(v).to_string()),
+                "bare" => bare = true,
+                "prunable" => prunable = true,
+                _ => {}
+            }
+        }
+        if let (Some(path), false) = (path, bare) {
+            let current = path_key(Path::new(&path)) == cur;
+            list.push(Worktree { path, branch, head, current, prunable });
+        }
+    }
+    list
+}
+
+/// All worktrees of the repository containing `root` (main checkout first).
+pub fn worktrees(root: &Path) -> Result<Vec<Worktree>, String> {
+    let top = repo_root(root)?;
+    let out = text(run(&top, &["worktree", "list", "--porcelain"], LOCAL_TIMEOUT)?);
+    Ok(parse_worktrees(&out.replace("\r\n", "\n"), &top))
+}
+
+/// The path to open when moving from workspace `ws` (a folder or solution inside
+/// repo `repo`) to worktree `wt`: the same relative path in `wt` if it exists
+/// there, else `wt` itself.
+pub fn map_to_worktree(repo: &Path, wt: &Path, ws: &Path) -> PathBuf {
+    let (r, w) = (path_key(repo), path_key(ws));
+    let ws_s = ws.to_string_lossy().replace('\\', "/");
+    let ws_s = ws_s.trim_end_matches('/');
+    if let Some(rel) = w.strip_prefix(&r).and_then(|rest| rest.strip_prefix('/')) {
+        if let Some(orig) = ws_s.get(ws_s.len().saturating_sub(rel.len())..) {
+            let cand = wt.join(native(orig));
+            if cand.exists() {
+                return cand;
+            }
+        }
+    }
+    wt.to_path_buf()
+}
+
 /// Push the current branch, setting `origin` as upstream when it has none.
 pub fn push(root: &Path) -> Result<String, String> {
     let st = status(root);
@@ -781,6 +851,42 @@ mod tests {
         assert_eq!(status(&root).ahead, 1);
         push(&root).unwrap();
         pull(&root).unwrap();
+        fetch(&root).unwrap();
         assert_eq!(status(&root).ahead, 0);
+    }
+
+    #[test]
+    fn lists_and_maps_worktrees() {
+        let d = repo();
+        let root = repo_root(d.path()).unwrap();
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/App.sln"), "x").unwrap();
+        stage(&root, &[]).unwrap();
+        commit(&root, "init").unwrap();
+        let wt_dir = tempfile::tempdir().unwrap();
+        let wt = wt_dir.path().join("wt");
+        git(&root, &["worktree", "add", "-q", "-b", "feat", &wt.display().to_string()]);
+        let list = worktrees(&root).unwrap();
+        assert_eq!(list.len(), 2);
+        assert!(list[0].current && list[0].branch.as_deref() == Some("main"));
+        assert!(!list[1].current && list[1].branch.as_deref() == Some("feat"));
+        // From the linked one, it is the current one.
+        let wt_root = repo_root(&wt).unwrap();
+        assert!(worktrees(&wt_root).unwrap()[1].current);
+        // Same solution in the other checkout; folder fallback when absent.
+        let target = PathBuf::from(&list[1].path);
+        let mapped = map_to_worktree(&root, &target, &root.join("src").join("App.sln"));
+        assert_eq!(path_key(&mapped), path_key(&target.join("src").join("App.sln")));
+        let mapped = map_to_worktree(&root, &target, &root.join("nope"));
+        assert_eq!(path_key(&mapped), path_key(&target));
+    }
+
+    #[test]
+    fn parses_worktree_porcelain() {
+        let out = "worktree /r/bare\nbare\n\nworktree /r/a\nHEAD 0123456789abcdef\nbranch refs/heads/x/y\n\nworktree /r/b\nHEAD fedcba9876543210\ndetached\nprunable gitdir file points to non-existent location\n";
+        let l = parse_worktrees(out, Path::new(&native("/r/b")));
+        assert_eq!(l.len(), 2);
+        assert_eq!((l[0].branch.as_deref(), l[0].head.as_str(), l[0].current), (Some("x/y"), "01234567", false));
+        assert_eq!((l[1].branch.as_deref(), l[1].current, l[1].prunable), (None, true, true));
     }
 }

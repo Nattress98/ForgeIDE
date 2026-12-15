@@ -4,7 +4,7 @@
 import { listen } from "@tauri-apps/api/event";
 import { For, Show, createEffect, createMemo, createRoot, createSignal, onCleanup, type Accessor } from "solid-js";
 import { ask } from "@tauri-apps/plugin-dialog";
-import { ipc, type GitEntry, type GitStash, type GitStatus } from "./ipc";
+import { ipc, type GitEntry, type GitStash, type GitStatus, type GitWorktree } from "./ipc";
 import { openGitDiff } from "./documents";
 import { appendOutput } from "./buildui";
 import { toast } from "./commands";
@@ -22,6 +22,8 @@ export const gitLetters = createRoot(() =>
   }),
 );
 const [branches, setBranches] = createSignal<string[]>([]);
+/** Checkouts of the active repo (`git worktree list`); the switcher shows when there are several. */
+const [worktrees, setWorktrees] = createSignal<GitWorktree[]>([]);
 const [stashes, setStashes] = createSignal<GitStash[]>([]);
 const [stashOpen, setStashOpen] = createSignal(true);
 const [stashMsg, setStashMsg] = createSignal("");
@@ -93,14 +95,18 @@ export async function refreshGit() {
     if (my !== epoch) return;
     setGitStatus(st);
     if (st.state === "ready") {
-      const [b, s] = await Promise.all([
+      const [b, s, w] = await Promise.all([
         ipc.gitBranches(root).catch(() => ({ names: [] as string[], current: null })),
         ipc.gitStashList(root).catch(() => [] as GitStash[]),
+        ipc.gitWorktrees(root).catch(() => [] as GitWorktree[]),
       ]);
       if (my === epoch) {
         setBranches(b.names);
         setStashes(s);
+        setWorktrees(w);
       }
+    } else if (my === epoch) {
+      setWorktrees([]);
     }
   } catch (e) {
     if (my === epoch) setGitStatus({ ...EMPTY, message: String(e) });
@@ -129,6 +135,32 @@ export function initGit(root: () => string | undefined) {
   // picked up by focus and a light poll instead.
   window.addEventListener("focus", scheduleRefresh);
   setInterval(() => document.visibilityState === "visible" && !busy() && void refreshGit(), 5000);
+}
+
+let wsPath: () => string | undefined = () => undefined;
+let openPath: (path: string) => Promise<unknown> = async () => {};
+
+/** How the panel reopens the workspace in another worktree: `ws` is the open solution or folder. */
+export function initWorktrees(ws: () => string | undefined, open: (path: string) => Promise<unknown>) {
+  wsPath = ws;
+  openPath = open;
+}
+
+const wtLabel = (w: GitWorktree) =>
+  `${w.path.split(/[\\/]/).filter(Boolean).pop() ?? w.path} — ${w.branch ?? `detached ${w.head}`}${w.prunable ? " (missing)" : ""}`;
+
+/** Reopen the workspace in worktree `target` (same solution/subfolder there when it exists). */
+async function switchWorktree(target: string) {
+  const root = gitRoot();
+  const ws = wsPath();
+  if (!root || !ws || busy()) return;
+  try {
+    const path = await ipc.gitWorktreeTarget(root, target, ws);
+    await openPath(path);
+  } catch (e) {
+    appendOutput(`git worktree: ${e}`);
+    toast(`Could not open worktree: ${String(e).split("\n")[0]}`);
+  }
 }
 
 /** Run a git action, surface failures in Output + a toast, then refresh. */
@@ -457,9 +489,42 @@ export function GitPanel(props: { workspace: Accessor<unknown> }) {
             </div>
           }
         >
+          <Show when={worktrees().length > 1}>
+            <div class="git-head">
+              <Icon name="folder-git-2" />
+              <select
+                class="git-branch"
+                title="Worktree (reopens the workspace in that checkout)"
+                disabled={busy()}
+                value={worktrees().find((w) => w.current)?.path ?? ""}
+                onChange={(e) => {
+                  const el = e.currentTarget;
+                  const target = el.value;
+                  el.value = worktrees().find((w) => w.current)?.path ?? ""; // until the switch actually happens
+                  void switchWorktree(target);
+                }}
+              >
+                <For each={worktrees()}>
+                  {(w) => (
+                    <option value={w.path} disabled={w.prunable} title={w.path}>
+                      {wtLabel(w)}
+                    </option>
+                  )}
+                </For>
+              </select>
+            </div>
+          </Show>
           <div class="git-head">
             <Icon name="git-branch" />
             <BranchPicker />
+            <button
+              class="git-btn"
+              title="Fetch from all remotes"
+              disabled={busy()}
+              onClick={() => void act("fetch", (r) => ipc.gitFetch(r), "Fetched")}
+            >
+              <Icon name="cloud-download" />
+            </button>
             <button
               class="git-btn"
               title={st().upstream ? `Pull from ${st().upstream}` : "Pull (no upstream)"}

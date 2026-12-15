@@ -89,6 +89,14 @@ export interface GitStash {
   message: string;
 }
 
+export interface GitWorktree {
+  path: string;
+  branch: string | null;
+  head: string;
+  current: boolean;
+  prunable: boolean;
+}
+
 export interface GitStatus {
   state: "ready" | "noGit" | "noRepo";
   message: string;
@@ -134,6 +142,9 @@ export const ipc = {
   gitCreateBranch: (root: string, name: string) => invoke<void>("git_create_branch", { root, name }),
   gitPull: (root: string) => invoke<string>("git_pull", { root }),
   gitPush: (root: string) => invoke<string>("git_push", { root }),
+  gitFetch: (root: string) => invoke<string>("git_fetch", { root }),
+  gitWorktrees: (root: string) => invoke<GitWorktree[]>("git_worktrees", { root }),
+  gitWorktreeTarget: (root: string, target: string, ws: string) => invoke<string>("git_worktree_target", { root, target, ws }),
   newProjectOptions: () => invoke<NewProjectOptions>("new_project_options"),
   validateProjectName: (name: string) => invoke<string | null>("validate_project_name", { name }),
   projectCreate: (req: CreateProjectRequest) => invoke<{ project: string; output: string }>("project_create", { req }),

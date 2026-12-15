@@ -116,6 +116,28 @@ pub async fn git_pull(root: String) -> Result<String, String> {
 }
 
 #[tauri::command]
+pub async fn git_fetch(root: String) -> Result<String, String> {
+    blocking(move || git::fetch(&repo(root)?)).await
+}
+
+#[tauri::command]
+pub async fn git_worktrees(root: String) -> Result<Vec<git::Worktree>, String> {
+    blocking(move || git::worktrees(&PathBuf::from(root))).await
+}
+
+/// What to open to move workspace `ws` (folder or solution) into worktree `target`.
+#[tauri::command]
+pub async fn git_worktree_target(root: String, target: String, ws: String) -> Result<String, String> {
+    blocking(move || {
+        let top = repo(root)?;
+        Ok(git::map_to_worktree(&top, &PathBuf::from(target), &PathBuf::from(ws))
+            .display()
+            .to_string())
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn git_push(root: String) -> Result<String, String> {
     blocking(move || git::push(&repo(root)?)).await
 }

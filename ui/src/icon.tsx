@@ -45,6 +45,8 @@ import trash2 from "lucide-static/icons/trash-2.svg?raw";
 import undo2 from "lucide-static/icons/undo-2.svg?raw";
 import flaskConical from "lucide-static/icons/flask-conical.svg?raw";
 import hexagon from "lucide-static/icons/hexagon.svg?raw";
+import folderGit2 from "lucide-static/icons/folder-git-2.svg?raw";
+import cloudDownload from "lucide-static/icons/cloud-download.svg?raw";
 
 const ICONS = {
   "arrow-down-to-line": arrowDownToLine,
@@ -92,6 +94,8 @@ const ICONS = {
   "undo-2": undo2,
   "flask-conical": flaskConical,
   hexagon,
+  "folder-git-2": folderGit2,
+  "cloud-download": cloudDownload,
 } as const;
 
 export type IconName = keyof typeof ICONS;
