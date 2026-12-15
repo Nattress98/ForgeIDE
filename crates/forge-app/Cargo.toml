@@ -33,7 +33,7 @@ tauri-plugin-process = "2.4.0"
 tauri-plugin-window-state = "2.5.1"
 
 [target.'cfg(windows)'.dependencies]
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Dwm"] }
 
 [lints]
 workspace = true
